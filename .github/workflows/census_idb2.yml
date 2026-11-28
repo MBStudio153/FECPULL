@@ -1,1 +1,62 @@
+name: census-idb2
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  pull:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CENSUS_API_KEY: ${{ secrets.CENSUS_API_KEY }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {y0: 1960, y1: 1985}
+          - {y0: 1986, y1: 2010}
+          - {y0: 2011, y1: 2030}
+    steps:
+      - name: Census International Database total population by country and year
+        continue-on-error: true
+        env:
+          Y0_: ${{ matrix.y0 }}
+          Y1_: ${{ matrix.y1 }}
+        run: |
+          mkdir -p out
+          cat > c.py <<'PY'
+          import os, time, urllib.parse, urllib.request, urllib.error
+          key = os.environ.get("CENSUS_API_KEY", "")
+          log = open("out/log.txt", "w")
+          if not key:
+              log.write("CENSUS_API_KEY secret is empty\n"); log.flush()
+          B = "https://api.census.gov/data/timeseries/idb/"
+          def get(name, url):
+              u = url + "&key=" + key
+              for a in range(3):
+                  try:
+                      b = urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "kaim-research/1.0"}), timeout=120).read()
+                      open("out/" + name, "wb").write(b)
+                      log.write("200 %s len=%d head=%s\n" % (url, len(b), b[:160].decode("utf-8", "replace").replace("\n", " "))); log.flush()
+                      return True
+                  except urllib.error.HTTPError as e:
+                      log.write("%s %s attempt %d %s\n" % (e.code, url, a, e.read()[:300].decode("utf-8", "replace").replace("\n", " "))); log.flush()
+                      if e.code in (400, 404): return False
+                  except Exception as e:
+                      log.write("ERR %s %r\n" % (url, e)); log.flush()
+                  time.sleep(8)
+              return False
+          y0, y1 = int(os.environ["Y0_"]), int(os.environ["Y1_"])
+          for yr in range(y0, y1 + 1):
+              ok = get("idb5_%d.json" % yr, B + "5year?get=NAME,GENC,POP&YR=%d&for=" % yr + urllib.parse.quote("genc standard countries and areas:*"))
+              if not ok:
+                  get("idb5b_%d.json" % yr, B + "5year?get=NAME,GENC,POP&YR=%d" % yr)
+              time.sleep(1)
+          log.close()
+          PY
+          python3 c.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: census-idb2-${{ matrix.y0 }}-${{ matrix.y1 }}
+          path: out/
 
