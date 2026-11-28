@@ -1,1 +1,63 @@
+name: gov-fiscal1
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  pull:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        job: [uk, canada, brazil]
+    steps:
+      - name: Download national government spending-by-function tables (UK PESA, Statistics Canada, Brazil Tesouro COFOG)
+        continue-on-error: true
+        env:
+          JOB_: ${{ matrix.job }}
+        run: |
+          mkdir -p out
+          cat > g.py <<'PY'
+          import json, os, re, time, urllib.request, urllib.error, urllib.parse
+          job = os.environ["JOB_"]
+          log = open("out/log.txt", "w")
+          def get(url, name=None, limit=80_000_000):
+              for a in range(3):
+                  try:
+                      r = urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "kaim-research/1.0"}), timeout=180)
+                      b = r.read(limit)
+                      if name: open("out/" + name, "wb").write(b)
+                      log.write("200 %s len=%d type=%s\n" % (url, len(b), r.headers.get("content-type"))); log.flush()
+                      return b
+                  except Exception as e:
+                      log.write("ERR %s attempt %d %r\n" % (url, a, e)); log.flush(); time.sleep(6)
+              return None
+          def safe(u): return re.sub(r"[^A-Za-z0-9._-]", "_", u.split("/")[-1])[:90]
+          if job == "uk":
+              for slug in ("public-expenditure-statistical-analyses-2026", "public-spending-statistics-release-november-2026", "public-spending-statistics-release-july-2026"):
+                  b = get("https://www.gov.uk/api/content/government/statistics/" + slug, "uk_%s.json" % slug[:60])
+                  if not b: continue
+                  d = json.loads(b); urls = set(re.findall(r'https://assets\.publishing\.service\.gov\.uk/[^"\s<>\\]+\.(?:xlsx|ods|csv)', json.dumps(d)))
+                  log.write("%s: %d data attachments\n" % (slug, len(urls)))
+                  for u in sorted(urls): get(u, "uk_" + safe(u))
+          elif job == "canada":
+              for pid in ("10100005", "10100024"):
+                  get("https://www150.statcan.gc.ca/n1/tbl/csv/%s-eng.zip" % pid, "statcan_%s-eng.zip" % pid)
+              get("https://www150.statcan.gc.ca/t1/wds/rest/getCubeMetadata", None) if False else None
+          else:
+              pid = "22d13d17-bf69-4a1a-add2-25cc1e25f2d7"
+              b = get("https://www.tesourotransparente.gov.br/ckan/api/3/action/package_show?id=" + pid, "br_package.json")
+              if b:
+                  for r in json.loads(b).get("result", {}).get("resources", []):
+                      log.write("resource %s %s %s\n" % (r.get("name"), r.get("format"), r.get("url"))); 
+                      if r.get("url"): get(r["url"], "br_" + safe(r["url"]))
+          log.close()
+          PY
+          python3 g.py
+          cat out/log.txt | cut -c1-250 | tail -60
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gov-fiscal1-${{ matrix.job }}
+          path: out/
 
