@@ -1,1 +1,65 @@
+name: irs-charity1
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  irs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: IRS Statistics of Income, itemized deductions and charitable contributions (Historical Table 2, Table 2.1 by year, Form 1040 complete report pages)
+        run: |
+          mkdir -p out
+          cat > q.py <<'PY'
+          import os, re, time, urllib.request, urllib.parse
+          UA = {"User-Agent": "Mozilla/5.0 (compatible; kaim-research/1.0; research use)"}
+          log = open("out/log.txt", "w")
+          def get(url, binary=False):
+              for a in range(3):
+                  try:
+                      d = urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=120).read()
+                      return d if binary else d.decode("utf-8", "replace")
+                  except Exception as e:
+                      log.write("attempt %d %s %r\n" % (a, url, e)); log.flush(); time.sleep(6)
+              return None
+          pages = [
+              "https://www.irs.gov/statistics/soi-tax-stats-historical-table-2",
+              "https://www.irs.gov/statistics/soi-tax-stats-individual-income-tax-returns-complete-report-form-1040",
+              "https://www.irs.gov/statistics/soi-tax-stats-individual-statistical-tables-by-size-of-adjusted-gross-income",
+              "https://www.irs.gov/statistics/soi-tax-stats-charitable-giving-statistics",
+              "https://www.irs.gov/statistics/soi-tax-stats-individual-income-tax-returns-line-item-estimates",
+          ]
+          links = {}
+          for i, p in enumerate(pages):
+              h = get(p)
+              if not h: log.write("PAGE FAIL %s\n" % p); continue
+              open("out/page%d.html" % i, "w").write(h)
+              found = re.findall(r'href="([^"]+\.(?:xlsx?|csv|zip|pdf))"', h, re.I)
+              log.write("PAGE OK %s: %d data links\n" % (p, len(found))); log.flush()
+              for f in found:
+                  u = urllib.parse.urljoin(p, f); links[u] = p
+          log.write("\nALL LINKS (%d)\n" % len(links))
+          for u, p in links.items(): log.write("%s\n" % u)
+          log.flush()
+          # download the ones about itemized deductions: Historical Table 2 and Table 2.1 style files
+          want = [u for u in links if re.search(r'histab2|in\d\did|id\d\d|itemiz|ind.*table2|tbl2|charit', u, re.I)]
+          log.write("\nDOWNLOADING %d files\n" % len(want[:80])); log.flush()
+          for u in want[:80]:
+              d = get(u, binary=True)
+              if d:
+                  fn = "out/" + re.sub(r"[^A-Za-z0-9._-]+", "_", u.split("/")[-1])
+                  open(fn, "wb").write(d); log.write("OK %s %d bytes\n" % (u, len(d)))
+              else:
+                  log.write("FAIL %s\n" % u)
+              log.flush(); time.sleep(1)
+          log.close()
+          PY
+          python3 q.py
+          tail -60 out/log.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: irs-charity1
+          path: out/
+          retention-days: 3
 
