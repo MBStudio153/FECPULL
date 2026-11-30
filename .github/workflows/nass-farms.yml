@@ -1,1 +1,75 @@
+name: nass-farms1
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  nass:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {tag: farms, commodity: "FARMS", cats: ""}
+          - {tag: farm_operations, commodity: "FARM OPERATIONS", cats: ""}
+          - {tag: ag_land, commodity: "AG LAND", cats: ""}
+    steps:
+      - name: NASS Quick Stats API, total US farm counts, farm operations and land in farms, split into small jobs
+        env:
+          NASS_KEY: ${{ secrets.NASS_API_KEY }}
+          COMMODITY_: ${{ matrix.commodity }}
+          CATS_: ${{ matrix.cats }}
+          TAG_: ${{ matrix.tag }}
+        run: |
+          mkdir -p out
+          cat > q.py <<'PY'
+          import collections, json, os, time, urllib.error, urllib.parse, urllib.request
+          key = os.environ["NASS_KEY"]
+          log = open("out/log.txt", "w"); rows = []; seen = set()
+          if not key: log.write("NASS_API_KEY secret is empty\n"); log.flush()
+          def call(q):
+              url = "https://quickstats.nass.usda.gov/api/api_GET/?" + urllib.parse.urlencode(q)
+              for a in range(3):
+                  try:
+                      return json.loads(urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "kaim-research/1.0"}), timeout=120).read().decode())
+                  except urllib.error.HTTPError as e:
+                      if e.code == 400: return {"data": [], "note": "400 (no records or bad filter)"}
+                      log.write("attempt %d %r\n" % (a, e)); log.flush(); time.sleep(8)
+                  except Exception as e:
+                      log.write("attempt %d %r\n" % (a, e)); log.flush(); time.sleep(8)
+              return {"data": []}
+          def save():
+              json.dump(rows, open("out/nass_%s.json" % os.environ["TAG_"], "w"))
+          for com in os.environ["COMMODITY_"].split("|"):
+              base = {"key": key, "commodity_desc": com, "agg_level_desc": "NATIONAL", "format": "JSON"}
+              if os.environ["CATS_"]:
+                  names = os.environ["CATS_"].split("|")
+              else:
+                  cats = call(dict(base, year__GE="2015")); names = sorted(set(x.get("statisticcat_desc") for x in cats.get("data", [])))
+                  log.write("%s categories seen: %s %s\n" % (com, names, cats.get("note", "")))
+              for c in names:
+                  for y0, y1 in ((1900, 1989), (1990, 2026)):
+                      q = dict(base, statisticcat_desc=c); q["year__GE"] = str(y0); q["year__LE"] = str(y1)
+                      r = call(q); data = r.get("data", []); n = 0
+                      for x in data:
+                          k = (x.get("short_desc"), x.get("year"), x.get("state_alpha"), x.get("reference_period_desc"), x.get("domaincat_desc"), x.get("source_desc"))
+                          if k not in seen: seen.add(k); rows.append(x); n += 1
+                      log.write("%s %s %d-%d: %d rows, %d new %s\n" % (com, c, y0, y1, len(data), n, r.get("note", ""))); log.flush()
+                      time.sleep(0.5)
+                  save()
+          save()
+          log.write("total %d rows\n" % len(rows))
+          for k, v in collections.Counter((x.get("short_desc"), x.get("freq_desc")) for x in rows).most_common(150):
+              ys = sorted(int(x["year"]) for x in rows if (x.get("short_desc"), x.get("freq_desc")) == k)
+              log.write("%6d  %s  years %s-%s\n" % (v, k, ys[0], ys[-1]))
+          log.close()
+          PY
+          python3 q.py
+          tail -40 out/log.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nass-farms1-${{ matrix.tag }}
+          path: out/
+          retention-days: 3
 
