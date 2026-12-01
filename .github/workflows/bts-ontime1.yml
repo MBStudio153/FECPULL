@@ -1,1 +1,54 @@
+name: bts-ontime1
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  bts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        include: [{"year": "2005"}, {"year": "2006"}, {"year": "2007"}, {"year": "2008"}, {"year": "2009"}, {"year": "2010"}, {"year": "2011"}, {"year": "2012"}, {"year": "2013"}, {"year": "2014"}, {"year": "2015"}, {"year": "2016"}, {"year": "2017"}, {"year": "2018"}, {"year": "2019"}, {"year": "2020"}, {"year": "2021"}, {"year": "2022"}, {"year": "2023"}, {"year": "2024"}, {"year": "2025"}, {"year": "2026"}]
+    steps:
+      - name: BTS Airline On-Time Performance, monthly national totals (flights, cancelled, diverted, arrivals 15+ minutes late, departures 15+ minutes late), one year per job
+        env:
+          YEAR_: ${{ matrix.year }}
+        run: |
+          mkdir -p out dl
+          cat > q.py <<'PY'
+          import csv, io, json, os, subprocess, zipfile
+          y = int(os.environ["YEAR_"]); log = open("out/log.txt", "w"); res = {}
+          for m in range(1, 13):
+              got = None
+              for name in ("On_Time_Reporting_Carrier_On_Time_Performance_1987_present_%d_%d.zip" % (y, m), "On_Time_On_Time_Performance_%d_%d.zip" % (y, m)):
+                  path = "dl/%d_%d.zip" % (y, m)
+                  r = subprocess.run(["curl", "-sS", "-L", "--retry", "3", "--retry-delay", "10", "-A", "kaim-research/1.0", "-o", path, "-w", "%{http_code}", "https://transtats.bts.gov/PREZIP/" + name], capture_output=True, text=True)
+                  code = r.stdout.strip(); size = os.path.getsize(path) if os.path.exists(path) else 0
+                  log.write("%d-%02d %s %s %d bytes\n" % (y, m, name[:40], code, size)); log.flush()
+                  if code == "200" and size > 100000: got = path; break
+              if not got: continue
+              z = zipfile.ZipFile(got); f = [n for n in z.namelist() if n.lower().endswith(".csv")][0]
+              a = dict(flights=0, cancelled=0, diverted=0, arr_del15=0, dep_del15=0, arrived=0, arr_delay_min=0.0)
+              yes = ("1", "1.00", "1.0")
+              for row in csv.DictReader(io.TextIOWrapper(z.open(f), encoding="latin-1")):
+                  a["flights"] += 1
+                  if row.get("Cancelled", "0") in yes: a["cancelled"] += 1; continue
+                  if row.get("Diverted", "0") in yes: a["diverted"] += 1
+                  if row.get("ArrDel15", "") in yes: a["arr_del15"] += 1
+                  if row.get("DepDel15", "") in yes: a["dep_del15"] += 1
+                  if row.get("ArrDelayMinutes", "") not in ("", None):
+                      a["arrived"] += 1; a["arr_delay_min"] += float(row["ArrDelayMinutes"])
+              res["%d-%02d" % (y, m)] = a; os.remove(got)
+          json.dump(res, open("out/bts_ontime_%d.json" % y, "w")); log.write("months %s\n" % sorted(res)); log.close()
+          PY
+          python3 q.py
+          tail -5 out/log.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bts-ontime1-${{ matrix.year }}
+          path: out/
+          retention-days: 3
 
