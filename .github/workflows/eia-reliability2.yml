@@ -1,1 +1,62 @@
+name: eia-reliability2
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  tables:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: EIA Electric Power Annual, Chapter 11 reliability tables (US distribution system, by year and by state)
+        run: |
+          mkdir -p out
+          for t in 11_01 11_02 11_03 11_04 11_05; do
+            curl -sS -L --retry 4 --retry-delay 8 -A "kaim-research/1.0" -o out/epa_$t.html "https://www.eia.gov/electricity/annual/html/epa_$t.html" -w "$t %{http_code} %{size_download}\n" | tee -a out/log.txt
+            sleep 3
+          done
+          curl -sS -L --retry 4 --retry-delay 8 -A "kaim-research/1.0" -o out/epa_11_03_table.html "https://www.eia.gov/electricity/Annual/table.php?t=epa_11_03.html" -w "table_11_03 %{http_code} %{size_download}\n" | tee -a out/log.txt
+          ls -la out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: eia-reliability2
+          path: out/
+          retention-days: 3
+  state:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include: [{"year": "2013"}, {"year": "2014"}, {"year": "2015"}, {"year": "2016"}, {"year": "2017"}, {"year": "2018"}, {"year": "2019"}, {"year": "2020"}, {"year": "2021"}, {"year": "2022"}, {"year": "2023"}, {"year": "2024"}, {"year": "2025"}]
+    steps:
+      - name: EIA-861 annual survey, utility-level reliability files (SAIDI, SAIFI, customers, state), one year per job, for state totals
+        env:
+          YEAR_: ${{ matrix.year }}
+        run: |
+          mkdir -p out dl
+          cat > q.py <<'PY'
+          import os, subprocess, zipfile
+          y = os.environ["YEAR_"]; log = open("out/log.txt", "w"); ok = False
+          for url in ("https://www.eia.gov/electricity/data/eia861/zip/f861%s.zip" % y, "https://www.eia.gov/electricity/data/eia861/archive/zip/f861%s.zip" % y):
+              r = subprocess.run(["curl", "-sS", "-L", "--retry", "3", "--retry-delay", "10", "-A", "kaim-research/1.0", "-o", "dl/f861.zip", "-w", "%{http_code}", url], capture_output=True, text=True)
+              size = os.path.getsize("dl/f861.zip") if os.path.exists("dl/f861.zip") else 0
+              log.write("%s %s %d bytes\n" % (url, r.stdout.strip(), size)); log.flush()
+              if r.stdout.strip() == "200" and size > 100000: ok = True; break
+          if ok:
+              z = zipfile.ZipFile("dl/f861.zip"); log.write("files: %s\n" % z.namelist())
+              for n in z.namelist():
+                  if "eliab" in n or "Service_Territory" in n or "Utility_Data" in n:
+                      open("out/" + os.path.basename(n), "wb").write(z.read(n)); log.write("saved %s\n" % n)
+          log.close()
+          PY
+          python3 q.py
+          tail -12 out/log.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: eia-reliability2-state-${{ matrix.year }}
+          path: out/
+          retention-days: 3
 
