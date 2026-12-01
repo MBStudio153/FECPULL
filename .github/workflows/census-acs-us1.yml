@@ -1,1 +1,54 @@
+name: census-acs-us1
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  acs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {tag: b25014, table: "B25014"}
+          - {tag: b25070, table: "B25070"}
+    steps:
+      - name: Census ACS 1-year API, national (United States) tables, 2005 to 2025
+        env:
+          TABLE_: ${{ matrix.table }}
+          TAG_: ${{ matrix.tag }}
+          CENSUS_KEY: ${{ secrets.CENSUS_API_KEY }}
+        run: |
+          mkdir -p out
+          cat > q.py <<'PY'
+          import json, os, time, urllib.error, urllib.parse, urllib.request
+          table = os.environ["TABLE_"]; key = os.environ.get("CENSUS_KEY", "")
+          log = open("out/log.txt", "w"); res = {}
+          for yr in range(2005, 2026):
+              url = "https://api.census.gov/data/%d/acs/acs1?get=group(%s)&for=us:1" % (yr, table)
+              if key: url += "&key=" + key
+              ok = False
+              for a in range(4):
+                  try:
+                      d = json.loads(urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "kaim-research/1.0"}), timeout=60).read().decode())
+                      res[yr] = dict(zip(d[0], d[1])); log.write("%d ok %d fields\n" % (yr, len(d[0]))); ok = True; break
+                  except urllib.error.HTTPError as e:
+                      log.write("%d attempt %d HTTP %s\n" % (yr, a, e.code)); log.flush()
+                      if e.code in (400, 404): break
+                      time.sleep(10)
+                  except Exception as e:
+                      log.write("%d attempt %d %r\n" % (yr, a, e)); log.flush(); time.sleep(10)
+              if not ok: log.write("%d no data\n" % yr)
+              time.sleep(1)
+          json.dump(res, open("out/acs_us_%s.json" % os.environ["TAG_"], "w"))
+          log.write("years with data: %s\n" % sorted(res)); log.close()
+          PY
+          python3 q.py
+          tail -25 out/log.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: census-acs-us1-${{ matrix.tag }}
+          path: out/
+          retention-days: 3
 
