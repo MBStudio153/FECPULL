@@ -1,1 +1,62 @@
+name: gdelt-topicshare1-retry3
+on: workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+        - term: artificial_intelligence us outlets
+          tag: artificial_intelligence_us
+          grp: topicshare
+          query: '"artificial intelligence" sourcecountry:US'
+          years: '2022'
+          ytag: '2022'
+        - term: artificial_intelligence us outlets
+          tag: artificial_intelligence_us
+          grp: topicshare
+          query: '"artificial intelligence" sourcecountry:US'
+          years: '2024'
+          ytag: '2024'
+        - term: ransomware us outlets
+          tag: ransomware_us
+          grp: topicshare
+          query: ransomware sourcecountry:US
+          years: '2022'
+          ytag: '2022'
+        - term: ransomware us outlets
+          tag: ransomware_us
+          grp: topicshare
+          query: ransomware sourcecountry:US
+          years: '2024'
+          ytag: '2024'
+        - term: bank_run us outlets
+          tag: bank_run_us
+          grp: topicshare
+          query: '"bank run" sourcecountry:US'
+          years: '2025'
+          ytag: '2025'
+    steps:
+    - name: GDELT DOC API, US-outlet share sample (sourcecountry:US), English, 2-year sample per topic, one year per job
+      continue-on-error: true
+      env:
+        TERM_: ${{ matrix.term }}
+        QUERY_: ${{ matrix.query }}
+        YEARS_: ${{ matrix.years }}
+        GRP_: ${{ matrix.grp }}
+      run: "mkdir -p out\ncat > q.py <<'PY'\nimport os, re, time, urllib.request, urllib.parse\nterm = os.environ[\"TERM_\"]\nslug = re.sub(\"[^a-z0-9]+\", \"_\", term.lower()).strip(\"_\")\nlog = open(\"out/log.txt\", \"w\")\ntime.sleep(300)\nq = os.environ[\"QUERY_\"] + \" sourcelang:english\"\nfor yr in [int(y) for y in os.environ[\"YEARS_\"].split(\",\")]:\n    start = \"%d0101000000\" % yr\n    end = time.strftime(\"%Y%m%d235959\") if yr >= 2026 else \"%d1231235959\" % yr\n    params = {\"query\": q, \"mode\": \"timelinevolraw\", \"format\": \"json\", \"timelinesmooth\": \"0\", \"startdatetime\": start, \"enddatetime\": end}\n    url = \"https://api.gdeltproject.org/api/v2/doc/doc?\" + urllib.parse.urlencode(params)\n    err = \"\"\n    for a in range(14):\n        try:\n            req = urllib.request.Request(url, headers={\"User-Agent\": \"kaim-research/1.0\"})\n            r = urllib.request.urlopen(req, timeout=180).read().decode(\"utf-8\", \"replace\")\n            if r.startswith(\"{\"):\n                open(\"out/topic_%s__%s_%d.json\" % (os.environ[\"GRP_\"], slug, yr), \"w\").write(r)\n                log.write(\"%s %d ok len=%d\\n\" % (slug, yr, len(r))); log.flush()\n                break\n            err = r[:80]\n            if \"too short\" in r or \"too long\" in r:\n                log.write(\"%s %d STOP phrase rejected: %s\\n\" % (slug, yr, err)); log.flush()\n                raise SystemExit(1)\n        except SystemExit:\n            raise\n        except Exception as e:\n            err = repr(e)[:120]\n        log.write(\"%s %d attempt %d %s\\n\" % (slug, yr, a, err)); log.flush()\n        time.sleep(900)\n    time.sleep(90)\nlog.close()\nPY\npython3 q.py\n"
+    - name: Name the artifact
+      if: always()
+      run: echo "ART=${TAG_}" >> $GITHUB_ENV
+      env:
+        TERM_: ${{ matrix.term }}
+        TAG_: ${{ matrix.tag }}_${{ matrix.ytag }}
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: gdelt-topicshare1-${{ env.ART }}
+        path: out/
 
