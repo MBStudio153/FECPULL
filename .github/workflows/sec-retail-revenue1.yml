@@ -1,1 +1,62 @@
+name: sec-retail-revenue1
+'on': workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        include:
+        - tag: group1
+          tickers: WMT,AMZN,COST,HD,KR,TGT,LOW,CVS,WBA,ACI,BBY
+        - tag: group2
+          tickers: TJX,DG,ROST,M,KSS,DLTR,JWN,GPS,ULTA,BURL,AZO
+        - tag: group3
+          tickers: ORLY,TSCO,DKS,WSM,BBWI,FL,BJ,SFM,CASY,PUSH,MUSA
+        - tag: group4
+          tickers: AAP,W,EBAY,ETSY,CHWY,FIVE,OLLI,ASO,RH,LULU,AEO
+        - tag: group5
+          tickers: ANF,URBN,VSCO,WOOF,GME,DDS,CVNA,KMX
+    steps:
+    - name: 'SEC EDGAR XBRL company facts: revenue facts for retailers (public SEC filings)'
+      env:
+        TAG: ${{ matrix.tag }}
+        TICKERS: ${{ matrix.tickers }}
+      run: |
+        cat > q.py <<'PY'
+        import os,json,urllib.request,time
+        os.makedirs("out",exist_ok=True); log=open("out/log.txt","w")
+        UA="KAIM Research LLC data pull info@kaimresearch.com"
+        def get(u):
+            for k in range(6):
+                try: return json.loads(urllib.request.urlopen(urllib.request.Request(u,headers={"User-Agent":UA}),timeout=120).read().decode())
+                except Exception as e: log.write("retry %s %s\n"%(u,e)); log.flush(); time.sleep(4*(k+1))
+            return None
+        T=os.environ["TICKERS"].split(",")
+        tk=get("https://www.sec.gov/files/company_tickers.json") or {}
+        by={v["ticker"]:v for v in tk.values()}
+        FB=dict(WBA=1618921,JWN=72333,FL=850209,PUSH=81061)
+        TAGS=["Revenues","RevenueFromContractWithCustomerExcludingAssessedTax","RevenueFromContractWithCustomerIncludingAssessedTax","SalesRevenueNet","SalesRevenueGoodsNet","SalesRevenueServicesNet"]
+        out={}
+        for t in T:
+            cik=by[t]["cik_str"] if t in by else FB.get(t)
+            if cik is None: log.write("no cik %s\n"%t); continue
+            j=get("https://data.sec.gov/api/xbrl/companyfacts/CIK%010d.json"%int(cik)); time.sleep(0.4)
+            if not j: log.write("no facts %s\n"%t); continue
+            ug=j["facts"].get("us-gaap",{}); rec=dict(ticker=t,cik=int(cik),entity=j.get("entityName"),tags={})
+            for tag in TAGS:
+                if tag in ug:
+                    rec["tags"][tag]=[dict(start=f.get("start"),end=f["end"],val=f["val"],fy=f.get("fy"),fp=f.get("fp"),form=f.get("form"),filed=f.get("filed"),accn=f.get("accn")) for f in ug[tag]["units"].get("USD",[])]
+            out[t]=rec; log.write("%s %s %s tags %s facts %d\n"%(t,cik,j.get("entityName"),list(rec["tags"]),sum(len(v) for v in rec["tags"].values()))); log.flush()
+        json.dump(out,open("out/sec_retail_%s.json"%os.environ["TAG"],"w")); log.write("done\n"); log.close()
+        PY
+        python3 q.py
+    - name: Upload
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: sec_retail_${{ matrix.tag }}
+        path: out/
 
