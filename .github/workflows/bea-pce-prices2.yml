@@ -1,1 +1,42 @@
+name: bea-pce-prices2
+'on': workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        freq:
+        - M
+        - Q
+        - A
+    steps:
+    - name: BEA NIPA Table 2.8.4 PCE price indexes
+      env:
+        BEA_API_KEY: ${{ secrets.BEA_API_KEY }}
+        FREQ: ${{ matrix.freq }}
+      run: |
+        cat > q.py <<'PY'
+        import os,json,urllib.request,urllib.parse,time
+        os.makedirs("out",exist_ok=True); log=open("out/log.txt","w")
+        key=os.environ["BEA_API_KEY"]; freq=os.environ["FREQ"]
+        q=urllib.parse.urlencode(dict(UserID=key,method="GetData",datasetname="NIPA",TableName="T20804",Frequency=freq,Year="ALL",ResultFormat="JSON"))
+        u="https://apps.bea.gov/api/data?"+q
+        for k in range(5):
+            try:
+                req=urllib.request.Request(u,headers={"User-Agent":"KAIM Research LLC data pull info@kaimresearch.com"}); raw=urllib.request.urlopen(req,timeout=120).read().decode(); break
+            except Exception as e: log.write("retry %s\n"%e); log.flush(); time.sleep(5*(k+1))
+        else: raise SystemExit("failed")
+        open("out/bea_T20804_%s.json"%freq,"w").write(raw)
+        j=json.loads(raw); res=j["BEAAPI"]["Results"]
+        log.write("%s bytes %d keys %s rows %s\n"%(freq,len(raw),list(res) if isinstance(res,dict) else res,len(res.get("Data",[])) if isinstance(res,dict) else 0)); log.close()
+        PY
+        python3 q.py
+    - name: Upload
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: bea_pce_${{ matrix.freq }}
+        path: out/
 
