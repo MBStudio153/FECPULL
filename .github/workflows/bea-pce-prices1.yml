@@ -1,1 +1,38 @@
+name: bea-pce-prices1
+'on': workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+    - name: BEA NIPA Table 2.8.4 price indexes for PCE (all-items and excluding food and energy), monthly, quarterly, annual
+      env:
+        BEA_API_KEY: ${{ secrets.BEA_API_KEY }}
+      run: |
+        cat > q.py <<'PY'
+        import os,json,urllib.request,urllib.parse,time
+        os.makedirs("out",exist_ok=True); log=open("out/log.txt","w")
+        key=os.environ["BEA_API_KEY"]; out={}
+        for tab,freq in (("T20804","M"),("T20804","Q"),("T20804","A")):
+            q=urllib.parse.urlencode(dict(UserID=key,method="GetData",datasetname="NIPA",TableName=tab,Frequency=freq,Year="ALL",ResultFormat="JSON"))
+            u="https://apps.bea.gov/api/data?"+q
+            for k in range(5):
+                try:
+                    req=urllib.request.Request(u,headers={"User-Agent":"KAIM Research LLC data pull info@kaimresearch.com"}); j=json.loads(urllib.request.urlopen(req,timeout=180).read().decode()); break
+                except Exception as e: log.write("retry %s\n"%e); log.flush(); time.sleep(5*(k+1))
+            else: log.write("FAILED %s %s\n"%(tab,freq)); continue
+            res=j["BEAAPI"]["Results"]
+            data=res.get("Data") if isinstance(res,dict) else None
+            if data is None: log.write("no data %s\n"%json.dumps(j)[:400]); continue
+            out["%s_%s"%(tab,freq)]=dict(notes=res.get("Notes"),data=data)
+            log.write("%s %s rows %d\n"%(tab,freq,len(data))); log.flush()
+        json.dump(out,open("out/bea_t20804.json","w")); log.write("done\n"); log.close()
+        PY
+        python3 q.py
+    - name: Upload
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: bea_pce
+        path: out/
 
