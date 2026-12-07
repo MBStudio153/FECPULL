@@ -1,1 +1,68 @@
+name: noaa-cpc-soil1
+'on': workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+        - tag: cpc_soil_1948_1969
+          a: 1948
+          b: 1969
+        - tag: cpc_soil_1970_1989
+          a: 1970
+          b: 1989
+        - tag: cpc_soil_1990_2009
+          a: 1990
+          b: 2009
+        - tag: cpc_soil_2010_2026
+          a: 2010
+          b: 2026
+    steps:
+    - name: Install
+      run: pip install xarray netCDF4 numpy
+    - name: NOAA CPC soil moisture v2 (US model, 1-layer bucket), area-weighted means
+      env:
+        A: ${{ matrix.a }}
+        B: ${{ matrix.b }}
+        TAG: ${{ matrix.tag }}
+      run: |
+        cat > q.py <<'PY'
+        import os,json,sys
+        import numpy as np, xarray as xr
+        a=int(os.environ["A"]); b=int(os.environ["B"]); TAG=os.environ["TAG"]
+        os.makedirs("out",exist_ok=True); log=open("out/log.txt","w")
+        urls=["https://psl.noaa.gov/thredds/dodsC/Datasets/cpcsoil/soilw.mon.mean.v2.nc"]
+        ds=None
+        for u in urls:
+            try:
+                ds=xr.open_dataset(u); log.write("opened %s\n"%u); break
+            except Exception as e: log.write("fail %s %s\n"%(u,e)); log.flush()
+        if ds is None: raise SystemExit("could not open dataset")
+        ds=ds.sel(time=slice("%d-01-01"%a,"%d-12-31"%b))
+        lat=ds["lat"].values; lon=ds["lon"].values%360
+        R=6371.0; dl=0.5
+        A=(R**2)*np.deg2rad(dl)**2*np.cos(np.deg2rad(lat))[:,None]*np.ones((1,len(lon)))
+        us=((lat<=50)&(lat>=24))[:,None]*((lon>=235)&(lon<=294))[None,:]
+        rows=[]
+        for i,t in enumerate(ds["time"].values):
+            X=ds["soilw"].isel(time=i).values.astype(float)
+            ok=np.isfinite(X)&(X>=0)&(X<=1000)
+            def wm(m):
+                w=A*(ok&m)
+                return float((np.where(ok,X,0)*w).sum()/w.sum()) if w.sum()>0 else None
+            rows.append(dict(month=str(t)[:7],cpc_soil_mm_us_box=wm(us),cpc_soil_mm_global_land=wm(np.ones(A.shape,bool)),
+              cpc_soil_mm_nh=wm((lat>=0)[:,None]*np.ones((1,len(lon)),bool)),cpc_soil_mm_sh=wm((lat<=0)[:,None]*np.ones((1,len(lon)),bool))))
+        json.dump(rows,open("out/%s.json"%TAG,"w")); log.write("ok %d months\n"%len(rows)); log.close()
+        PY
+        python3 q.py
+    - name: Upload
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ matrix.tag }}
+        path: out/
 
