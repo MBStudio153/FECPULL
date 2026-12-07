@@ -1,1 +1,59 @@
+name: bls-prices2
+'on': workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+        - tag: ppi_final_demand
+          ser: WPSFD4,WPSFD49116,WPSFD49104,WPSFD4131,WPUFD4,WPUFD49116
+        - tag: import_prices
+          ser: EIUIR,EIUIREXFUELS,EIUIR10,EIUIR0,EIUIR9,EIUIR1
+    steps:
+    - name: BLS PPI final demand and import price indexes (10-year windows)
+      env:
+        BLS_API_KEY: ${{ secrets.BLS_API_KEY }}
+        TAG: ${{ matrix.tag }}
+        SER: ${{ matrix.ser }}
+      run: |
+        cat > q.py <<'PY'
+        import os,json,urllib.request,time
+        os.makedirs("out",exist_ok=True); log=open("out/log.txt","w")
+        key=os.environ["BLS_API_KEY"]; SER=os.environ["SER"].split(",")
+        H={"Content-type":"application/json","User-Agent":"KAIM Research LLC data pull info@kaimresearch.com"}
+        def call(body=None,url="https://api.bls.gov/publicAPI/v2/timeseries/data/"):
+            for k in range(5):
+                try:
+                    req=urllib.request.Request(url,data=body,headers=H)
+                    return json.loads(urllib.request.urlopen(req,timeout=120).read().decode())
+                except Exception as e: log.write("retry %s\n"%e); log.flush(); time.sleep(5*(k+1))
+            return None
+        out={}
+        for a,b in ((1990,1999),(2000,2009),(2010,2019),(2020,2026)):
+            j=call(json.dumps(dict(seriesid=SER,startyear=str(a),endyear=str(b),registrationkey=key)).encode())
+            if not j: log.write("FAILED %d-%d\n"%(a,b)); continue
+            msgs=[m for m in j.get("message",[]) if not m.startswith("No Data Available")]
+            log.write("%d-%d %s %s\n"%(a,b,j.get("status"),msgs))
+            for s in j["Results"]["series"]:
+                d=out.setdefault(s["seriesID"],dict(catalog=None,data={}))
+                for r in s["data"]: d["data"][r["year"]+"-"+r["period"]]=dict(value=r["value"],footnotes=[f.get("text") for f in r.get("footnotes",[]) if f])
+        for sid in SER:
+            j=call(json.dumps(dict(seriesid=[sid],latest=True,catalog=True,registrationkey=key)).encode())
+            try: out.setdefault(sid,dict(catalog=None,data={}))["catalog"]=j["Results"]["series"][0].get("catalog")
+            except Exception as e: log.write("no catalog %s %s\n"%(sid,e))
+            time.sleep(1)
+        for sid,v in out.items(): ks=sorted(v["data"]); log.write("%s n=%d %s..%s\n"%(sid,len(ks),ks[:1],ks[-1:]))
+        json.dump(out,open("out/bls_%s.json"%os.environ["TAG"],"w")); log.write("done\n"); log.close()
+        PY
+        python3 q.py
+    - name: Upload
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: bls_${{ matrix.tag }}
+        path: out/
 
