@@ -1,1 +1,46 @@
+name: bankofrussia-money1
+'on': workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - name: 'Bank of Russia monetary aggregates: page and data file discovery (source link required)'
+      run: |
+        cat > q.py <<'PY'
+        import os,re,json,time,urllib.request,urllib.parse
+        os.makedirs("out",exist_ok=True); log=open("out/log.txt","w")
+        H={"User-Agent":"Mozilla/5.0 (compatible; KAIM Research LLC data pull info@kaimresearch.com)","Accept-Language":"en"}
+        def get(u,binary=False):
+            for k in range(4):
+                try:
+                    r=urllib.request.urlopen(urllib.request.Request(u,headers=H),timeout=120).read()
+                    return r if binary else r.decode("utf-8","replace")
+                except Exception as e: log.write("retry %s %s\n"%(u,e)); log.flush(); time.sleep(4*(k+1))
+        pages=["https://www.cbr.ru/eng/statistics/macro_itm/dkfs/monetary_agg/","https://www.cbr.ru/eng/statistics/macro_itm/dkfs/"]
+        links=set()
+        for p in pages:
+            h=get(p)
+            if not h: log.write("FAILED page %s\n"%p); continue
+            open("out/page_%s.html"%re.sub(r"\W+","_",p)[-30:],"w").write(h)
+            for m in re.findall(r'href="([^"]+)"',h):
+                if re.search(r"xlsx?|csv|UniDbQuery|monetary|agg|DepositCorp|dkfs",m,re.I) and not m.startswith("#"):
+                    links.add(urllib.parse.urljoin(p,m))
+        log.write("candidate links: %d\n"%len(links))
+        for l in sorted(links): log.write(l+"\n")
+        n=0
+        for l in sorted(links):
+            if re.search(r"\.(xlsx?|csv)(\?|$)|UniDbQuery.*(Download|xlsx)",l,re.I):
+                b=get(l,True)
+                if b:
+                    n+=1; open("out/file_%d_%s"%(n,re.sub(r"\W+","_",l)[-60:]),"wb").write(b); log.write("saved %d bytes %s\n"%(len(b),l))
+        log.write("done, files saved: %d\n"%n); log.close()
+        PY
+        python3 q.py
+    - name: Upload
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: cbr_money
+        path: out/
 
