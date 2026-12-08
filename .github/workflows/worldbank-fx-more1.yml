@@ -1,1 +1,25 @@
+name: worldbank-fx-more1
+'on': workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        ind:
+        - PA.NUS.FCRF
+        - FP.CPI.TOTL.ZG
+    steps:
+    - name: World Bank WDI official exchange rate (LCU per USD) for 11 added economies (CC BY 4.0)
+      env:
+        IND: ${{ matrix.ind }}
+      run: "cat > q.py <<'PY'\nimport os,json,time,urllib.request\nIND=os.environ[\"IND\"]\nC=\"BGR;CHL;COL;CRI;CZE;DNK;HUN;ISL;ISR;NZL;ROU\"\nos.makedirs(\"out\",exist_ok=True); log=open(\"out/log.txt\",\"w\")\nrows=[];page=1\nwhile True:\n    u=\"https://api.worldbank.org/v2/country/%s/indicator/%s?format=json&date=2005:2025&per_page=1000&page=%d\"%(C,IND,page)\n    for k in range(6):\n        try: j=json.loads(urllib.request.urlopen(u,timeout=120).read().decode()); break\n        except Exception as e:\n            log.write(\"retry %s %s\\n\"%(u,e)); log.flush(); time.sleep(5*(k+1))\n    else: raise SystemExit(\"failed \"+u)\n    meta,data=j[0],j[1] or []\n    for r in data: rows.append(dict(country=r[\"countryiso3code\"] or r[\"country\"][\"id\"],name=r[\"country\"][\"value\"],year=r[\"date\"],value=r[\"value\"],indicator=IND))\n    log.write(\"page %d of %s, %d rows\\n\"%(page,meta.get(\"pages\"),len(rows))); log.flush()\n    if page>=int(meta.get(\"pages\",1)): break\n    page+=1\nsrc=json.loads(urllib.request.urlopen(\"https://api.worldbank.org/v2/indicator/%s?format=json\"%IND,timeout=120).read().decode())[1][0]\njson.dump(dict(indicator=IND,name=src.get(\"name\"),source=(src.get(\"source\") or {}).get(\"value\"),sourceOrganization=src.get(\"sourceOrganization\"),rows=rows),open(\"out/wb_%s.json\"%IND,\"w\"))\nlog.write(\"done\\n\"); log.close()\nPY\npython3 q.py\n"
+    - name: Upload
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: wb_${{ matrix.ind }}
+        path: out/
 
