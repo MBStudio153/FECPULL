@@ -1,1 +1,16 @@
+name: usda-food-assistance1
+'on': workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+    - name: 'USDA Food and Nutrition Service: SNAP, WIC, child nutrition (school meals) national tables'
+      continue-on-error: true
+      run: "cat > q.py <<'PY'\n\nimport os,re,json,time,urllib.request,urllib.parse\nos.makedirs(\"out\",exist_ok=True); log=open(\"out/log.txt\",\"w\")\nH={\"User-Agent\":\"Mozilla/5.0 (kaim-research data pull)\"}\ndef get(u,binary=True):\n    for k in range(5):\n        try:\n            r=urllib.request.urlopen(urllib.request.Request(u,headers=H),timeout=180); d=r.read(); log.write(\"OK %s %d bytes final=%s\\n\"%(u,len(d),r.geturl())); log.flush(); return d\n        except Exception as e:\n            log.write(\"retry %d %s %r\\n\"%(k,u,e)); log.flush(); time.sleep(10*(k+1))\n    log.write(\"FAILED %s\\n\"%u); return None\nB=\"https://www.fna.usda.gov/sites/default/files/resource-files/\"\nFILES={\"snap_annual_summary_1969_2025.xlsx\":B+\"snap-annualsummary-11.xlsx\",\"snap_national_fy23_fy26.xlsx\":B+\"snap-4fymonthly-11.xlsx\",\"snap_monthly_fy69_current.zip\":B+\"snap-zip-fy69tocurrent-11.zip\",\"wic_national_monthly_fy22_current.xlsx\":B+\"37wic-monthly-11.xlsx\",\"wic_avg_food_cost_state_annual.xlsx\":B+\"25wifyavgfd-costs-11.xlsx\"}\nfor n,u in FILES.items():\n    d=get(u)\n    if d: open(\"out/\"+n,\"wb\").write(d)\n# child nutrition tables (school lunch, school breakfast, SFSP): find every xlsx link on the program-data page\nfor page in [\"https://www.fns.usda.gov/pd/child-nutrition-tables\",\"https://www.fna.usda.gov/pd/child-nutrition-tables\"]:\n    h=get(page)\n    if not h: continue\n    t=h.decode(\"utf-8\",\"replace\"); open(\"out/child_nutrition_tables_page.html\",\"w\").write(t)\n    links=sorted(set(re.findall(r'href=\"([^\"]+\\.(?:xlsx|xls|zip))\"',t)))\n    log.write(\"links found: %d\\n\"%len(links)); json.dump(links,open(\"out/child_nutrition_links.json\",\"w\"))\n    for l in links:\n        u=urllib.parse.urljoin(page,l); d=get(u)\n        if d: open(\"out/cn_\"+os.path.basename(urllib.parse.urlparse(u).path),\"wb\").write(d)\n    break\nlog.close()\nPY\npython3 q.py\n"
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: usda-food-assistance1
+        path: out/
 
