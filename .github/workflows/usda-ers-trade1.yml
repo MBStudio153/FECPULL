@@ -1,1 +1,16 @@
+name: usda-ers-trade1
+'on': workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+    - name: 'USDA ERS Foreign Agricultural Trade of the United States (FATUS): calendar year tables, fiscal year and monthly update files'
+      continue-on-error: true
+      run: "cat > q.py <<'PY'\n\nimport os,re,json,time,urllib.request\nos.makedirs(\"out\",exist_ok=True); log=open(\"out/log.txt\",\"w\")\nH={\"User-Agent\":\"Mozilla/5.0 (kaim-research data pull)\"}\ndef get(u):\n    for k in range(5):\n        try:\n            r=urllib.request.urlopen(urllib.request.Request(u,headers=H),timeout=180); d=r.read(); log.write(\"OK %s %d bytes\\n\"%(u,len(d))); log.flush(); return d\n        except Exception as e:\n            log.write(\"retry %d %s %r\\n\"%(k,u,e)); log.flush(); time.sleep(10*(k+1))\n    log.write(\"FAILED %s\\n\"%u); log.flush(); return None\nB=\"https://www.ers.usda.gov/media/\"\nF={\"value_us_ag_trade_calendar_year.xlsx\":\"5301/value-of-us-agricultural-trade-by-calendar-year.xlsx\",\n\"value_ag_nonag_total_balance_calendar_year.xlsx\":\"5302/value-of-us-trade-agricultural-nonagricultural-and-total-and-trade-balance-by-calendar-year.xlsx\",\n\"exports_bulk_highvalue_cy.xlsx\":\"5304/us-exports-of-bulk-and-high-value-agricultural-products-by-calendar-year.xlsx\",\n\"imports_bulk_highvalue_cy.xlsx\":\"5303/us-imports-of-bulk-and-high-value-agricultural-products-by-calendar-year.xlsx\",\n\"top25_export_commodities_cy.xlsx\":\"5307/top-25-agricultural-export-commodities-with-level-of-processing-by-calendar-year.xlsx\",\n\"top25_import_commodities_cy.xlsx\":\"5308/top-25-agricultural-import-commodities-with-level-of-processing-by-calendar-year.xlsx\",\n\"top15_export_destinations_cy.xlsx\":\"5310/top-15-us-agricultural-export-destinations-by-calendar-year-us-value.xlsx\",\n\"top15_import_sources_cy.xlsx\":\"5309/top-15-us-agricultural-import-sources-by-calendar-year-us-value.xlsx\",\n\"all_data_cy.csv\":\"5311/csv-comma-separated-values-format-of-all-data.csv\"}\nfor n,p in F.items():\n    d=get(B+p)\n    if d: open(\"out/\"+n,\"wb\").write(d)\n# fiscal-year page: list files\nfor page in [\"https://www.ers.usda.gov/data-products/foreign-agricultural-trade-of-the-united-states-fatus/fiscal-year\",\"https://www.ers.usda.gov/data-products/foreign-agricultural-trade-of-the-united-states-fatus/us-agricultural-trade-data-update\"]:\n    h=get(page)\n    if not h: continue\n    t=h.decode(\"utf-8\",\"replace\"); tag=page.rsplit(\"/\",1)[1]\n    links=sorted(set(re.findall(r'href=\"([^\"]*?/media/[^\"]+\\.(?:xlsx|xls|csv|zip)[^\"]*)\"',t))); log.write(\"%s links %d\\n\"%(tag,len(links))); json.dump(links,open(\"out/links_%s.json\"%tag,\"w\"))\n    for l in links:\n        u=l if l.startswith(\"http\") else \"https://www.ers.usda.gov\"+l\n        d=get(u)\n        if d: open(\"out/%s_%s\"%(tag[:6],re.sub(r\"[^A-Za-z0-9._-]\",\"_\",u.split(\"/media/\")[1].split(\"?\")[0])[:90]),\"wb\").write(d)\nlog.close()\nPY\npython3 q.py\n"
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: usda-ers-trade1
+        path: out/
 
