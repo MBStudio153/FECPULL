@@ -1,1 +1,22 @@
+name: bls-apnames1
+'on': workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - name: Download BLS average price item and series lists
+      run: |
+        mkdir -p out
+        UA="KAIM Research LLC data pull info@kaimresearch.com"
+        for f in ap.item ap.series ap.area; do
+          curl -sS -L -A "$UA" --retry 3 -o out/$f -w "%{http_code} $f\n" "https://download.bls.gov/pub/time.series/ap/$f" | tee -a out/log.txt
+        done
+        ls -la out | tee -a out/log.txt
+    - name: Upload
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: bls_apnames
+        path: out/
 
