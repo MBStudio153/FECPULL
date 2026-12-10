@@ -1,1 +1,27 @@
+name: gov-fundinggaps1
+'on': workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - name: Download CRS funding gap reports and extract text
+      run: |
+        mkdir -p out && sudo apt-get install -y poppler-utils >/dev/null
+        UA="KAIM Research LLC data pull info@kaimresearch.com"
+        for u in \
+          "https://www.congress.gov/crs_external_products/RS/PDF/RS20348/RS20348.49.pdf" \
+          "https://www.congress.gov/crs_external_products/R/PDF/R41759/R41759.45.pdf" \
+          "https://www.everycrsreport.com/reports/RS20348.html"; do
+          f=out/$(basename "$u")
+          curl -sS -L -A "$UA" --retry 3 -o "$f" -w "%{http_code} $u\n" "$u" | tee -a out/log.txt
+          case "$f" in *.pdf) pdftotext -layout "$f" "${f%.pdf}.txt" || true;; esac
+        done
+        ls -la out | tee -a out/log.txt
+    - name: Upload
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: gov_fundinggaps
+        path: out/
 
