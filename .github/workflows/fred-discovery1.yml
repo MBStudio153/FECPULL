@@ -1,1 +1,67 @@
+name: fred-discovery1
+'on': workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        item:
+        - "fed|https://www.federalreserve.gov/releases/g19/current/default.htm"
+        - "fed|https://www.federalreserve.gov/releases/chargeoff/default.htm"
+        - "fed|https://www.federalreserve.gov/releases/h15/default.htm"
+        - "fed|https://www.federalreserve.gov/releases/z1/default.htm"
+        - "fed|https://www.federalreserve.gov/data.htm"
+        - "fed|https://www.federalreserve.gov/datadownload/Choose.aspx?rel=G19"
+        - "fed|https://www.federalreserve.gov/datadownload/Choose.aspx?rel=H15"
+        - "fed|https://www.federalreserve.gov/datadownload/Choose.aspx?rel=CHGDEL"
+        - "census|https://www.census.gov/housing/hvs/data/index.html"
+        - "census|https://www.census.gov/construction/nrc/data/series.html"
+        - "census|https://www.census.gov/retail/sales.html"
+        - "census|https://www.census.gov/construction/nrs/data/series.html"
+        - "census|https://www.census.gov/data/tables/time-series/demo/income-poverty/historical-income-households.html"
+        - "energy|https://www.eia.gov/dnav/pet/hist/RBRTED.htm"
+        - "energy|https://www.eia.gov/dnav/pet/pet_pri_gnd_dcus_nus_w.htm"
+        - "energy|https://www.eia.gov/petroleum/data.php"
+        - "treasury|https://home.treasury.gov/policy-issues/financing-the-government/interest-rate-statistics"
+        - "treasury|https://fiscaldata.treasury.gov/datasets/debt-to-the-penny/"
+        - "treasury|https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_yield_curve&field_tdr_date_value=2026"
+        - "treasury|https://www.financialresearch.gov/financial-stress-index/"
+        - "transport|https://www.fhwa.dot.gov/policyinformation/travel_monitoring/tvt.cfm"
+        - "transport|https://www.transit.dot.gov/ntd/ntd-data"
+        - "transport|https://www.bts.gov/browse-statistical-products-and-data/bts-publications/data-bank-28im-t-100-market-and-segment-data"
+        - "transport|https://www.imf.org/en/Research/commodity-prices"
+    steps:
+    - name: Pull
+      env:
+        ITEM: ${{ matrix.item }}
+      run: |
+        cat > q.py <<'PY'
+        import os,re,time,urllib.request,hashlib
+        UA={"User-Agent":"KAIM Research LLC data pull info@kaimresearch.com"}
+        os.makedirs("out",exist_ok=True); log=open("out/log.txt","a")
+        g,u=os.environ["ITEM"].split("|",1)
+        t=None
+        for k in range(3):
+            try:
+                t=urllib.request.urlopen(urllib.request.Request(u,headers=UA),timeout=60).read(); break
+            except Exception as e:
+                log.write("retry %s %s\n"%(u,e)); log.flush(); time.sleep(5*(k+1))
+        if t is None: raise SystemExit("failed "+u)
+        n=g+"_"+hashlib.md5(u.encode()).hexdigest()[:6]
+        open("out/%s.html"%n,"wb").write(t)
+        s=t.decode("utf8","ignore")
+        L=sorted(set(re.findall(r'href="([^"]+\.(?:csv|xlsx?|txt|zip|json|dat)[^"]*)"',s,re.I)))
+        log.write("%s %s bytes %d data links %d\n"%(n,u,len(t),len(L)))
+        for l in L[:60]: log.write("  "+l+"\n")
+        PY
+        mkdir -p out && python3 q.py
+    - name: Upload
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: fred_disc_${{ strategy.job-index }}
+        path: out/
 
