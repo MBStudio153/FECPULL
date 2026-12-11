@@ -1,1 +1,55 @@
+name: bea-nipa-fred1
+'on': workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        tab:
+        - "T20404|A"
+        - "T20404|Q"
+        - "T20100|A"
+        - "T20100|Q"
+        - "T20100|M"
+        - "T10105|A"
+        - "T10105|Q"
+        - "T30200|A"
+        - "T30200|Q"
+        - "T70205S|M"
+        - "T10101|A"
+    steps:
+    - name: Pull
+      env:
+        BEA_API_KEY: ${{ secrets.BEA_API_KEY }}
+        TAB: ${{ matrix.tab }}
+      run: |
+        cat > q.py <<'PY'
+        import os,json,time,urllib.request,urllib.parse
+        UA={"User-Agent":"KAIM Research LLC data pull info@kaimresearch.com"}
+        os.makedirs("out",exist_ok=True); log=open("out/log.txt","a")
+        def get(u,tries=5,timeout=120,data=None,headers=None):
+            for k in range(tries):
+                try:
+                    h=dict(UA); h.update(headers or {})
+                    return urllib.request.urlopen(urllib.request.Request(u,data=data,headers=h),timeout=timeout).read()
+                except Exception as e:
+                    log.write("retry %s %s\n"%(u[:120],e)); log.flush(); time.sleep(5*(k+1))
+            raise SystemExit("failed "+u)
+
+        t,f=os.environ["TAB"].split("|")
+        q=urllib.parse.urlencode(dict(UserID=os.environ["BEA_API_KEY"],method="GetData",datasetname="NIPA",TableName=t,Frequency=f,Year="ALL",ResultFormat="JSON"))
+        raw=get("https://apps.bea.gov/api/data?"+q).decode()
+        open("out/bea_%s_%s.json"%(t,f),"w").write(raw)
+        r=json.loads(raw)["BEAAPI"]; log.write("%s %s bytes %d err %s rows %s\n"%(t,f,len(raw),r.get("Error") or r["Results"].get("Error"),len(r["Results"].get("Data",[]))if isinstance(r["Results"],dict) else 0))
+        PY
+        mkdir -p out && python3 q.py
+    - name: Upload
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: bea_nipa_fred_${{ strategy.job-index }}
+        path: out/
 
