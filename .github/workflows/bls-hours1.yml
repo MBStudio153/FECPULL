@@ -1,1 +1,50 @@
+name: bls-hours1
+'on': workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        win:
+        - "1980|1989"
+        - "1990|1999"
+        - "2000|2009"
+        - "2010|2019"
+        - "2020|2026"
+    steps:
+    - name: Pull
+      env:
+        BLS_API_KEY: ${{ secrets.BLS_API_KEY }}
+        WIN: ${{ matrix.win }}
+      run: |
+        cat > q.py <<'PY'
+        import os,json,time,urllib.request,urllib.parse
+        UA={"User-Agent":"KAIM Research LLC data pull info@kaimresearch.com"}
+        os.makedirs("out",exist_ok=True); log=open("out/log.txt","a")
+        def get(u,tries=5,timeout=120,data=None,headers=None):
+            for k in range(tries):
+                try:
+                    h=dict(UA); h.update(headers or {})
+                    return urllib.request.urlopen(urllib.request.Request(u,data=data,headers=h),timeout=timeout).read()
+                except Exception as e:
+                    log.write("retry %s %s\n"%(u[:120],e)); log.flush(); time.sleep(5*(k+1))
+            raise SystemExit("failed "+u)
+
+        a,b=os.environ["WIN"].split("|")
+        S=["CES0500000003","CES0500000002","CES0500000007","CES0500000008","CES0500000011","CES0500000006"]
+        body=json.dumps(dict(seriesid=S,startyear=a,endyear=b,registrationkey=os.environ["BLS_API_KEY"],catalog=False)).encode()
+        j=json.loads(get("https://api.bls.gov/publicAPI/v2/timeseries/data/",data=body,headers={"Content-Type":"application/json"}).decode())
+        log.write("%s-%s status %s %s\n"%(a,b,j.get("status"),j.get("message")))
+        json.dump(j,open("out/bls_hours_%s_%s.json"%(a,b),"w"))
+        PY
+        mkdir -p out && python3 q.py
+    - name: Upload
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: bls_hours_${{ strategy.job-index }}
+        path: out/
 
