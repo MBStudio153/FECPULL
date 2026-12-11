@@ -1,1 +1,48 @@
+name: fed-g17-1
+'on': workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        f:
+        - "ip_sa.txt"
+        - "utl_sa.txt"
+        - "ip_nsa.txt"
+        - "index"
+    steps:
+    - name: Pull
+      env:
+        F: ${{ matrix.f }}
+      run: |
+        cat > q.py <<'PY'
+        import os,json,time,urllib.request,urllib.parse
+        UA={"User-Agent":"KAIM Research LLC data pull info@kaimresearch.com"}
+        os.makedirs("out",exist_ok=True); log=open("out/log.txt","a")
+        def get(u,tries=5,timeout=120,data=None,headers=None):
+            for k in range(tries):
+                try:
+                    h=dict(UA); h.update(headers or {})
+                    return urllib.request.urlopen(urllib.request.Request(u,data=data,headers=h),timeout=timeout).read()
+                except Exception as e:
+                    log.write("retry %s %s\n"%(u[:120],e)); log.flush(); time.sleep(5*(k+1))
+            raise SystemExit("failed "+u)
+
+        f=os.environ["F"]
+        base="https://www.federalreserve.gov/releases/g17/"
+        u=base+"ipdisk/"+f if f!="index" else base+"current/default.htm"
+        raw=get(u,tries=3)
+        open("out/"+("g17_current.htm" if f=="index" else f),"wb").write(raw)
+        log.write("%s %d bytes\n"%(u,len(raw)))
+        PY
+        mkdir -p out && python3 q.py
+    - name: Upload
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: fed_g17_${{ strategy.job-index }}
+        path: out/
 
