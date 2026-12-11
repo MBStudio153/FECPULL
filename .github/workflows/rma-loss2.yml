@@ -1,1 +1,60 @@
+name: rma-loss2
+'on': workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        win:
+        - "1989|1996"
+        - "1997|2004"
+        - "2005|2012"
+        - "2013|2020"
+        - "2021|2026"
+    steps:
+    - name: Save raw RMA cause of loss files (no parsing)
+      env:
+        WIN: ${{ matrix.win }}
+      run: |
+        cat > q.py <<'PY'
+        import os,re,io,zipfile,time,urllib.request,urllib.parse
+        os.makedirs("out",exist_ok=True); log=open("out/log.txt","a")
+        UA={"User-Agent":"KAIM Research LLC data pull info@kaimresearch.com"}
+        def get(u,tries=4):
+            for k in range(tries):
+                try: return urllib.request.urlopen(urllib.request.Request(u,headers=UA),timeout=300).read()
+                except Exception as e: log.write("retry %s %s\n"%(u,e)); log.flush(); time.sleep(5*(k+1))
+            return None
+        a,b=[int(x) for x in os.environ["WIN"].split("|")]
+        page="https://www.rma.usda.gov/tools-reports/causes-of-loss-historical-data"
+        html=get(page).decode("utf8","replace")
+        links=sorted(set(urllib.parse.urljoin(page,l) for l in re.findall(r'href="([^"]+)"',html) if re.search(r'colsom',l,re.I)))
+        log.write("page links with colsom: %d\n"%len(links)); [log.write(" "+l+"\n") for l in links]
+        for l in links:
+            m=re.search(r'colsom_?(\d{2,4})',l,re.I)
+            if not m: continue
+            y=int(m.group(1)); y=y+(1900 if y>=80 and y<100 else 2000) if y<100 else y
+            if not (a<=y<=b): continue
+            d=get(l)
+            if d is None: log.write("FAILED %s\n"%l); continue
+            fn=os.path.basename(urllib.parse.urlparse(l).path); open("out/"+fn,"wb").write(d)
+            log.write("%d %s %d bytes\n"%(y,fn,len(d)))
+            try:
+                z=zipfile.ZipFile(io.BytesIO(d))
+                for n in z.namelist():
+                    t=z.read(n); open("out/"+n,"wb").write(t)
+                    ls=t.decode("latin1").splitlines(); log.write("  %s %d bytes %d lines\n"%(n,len(t),len(ls)))
+                    for s in ls[:5]: log.write("    "+s[:300]+"\n")
+            except Exception as e: log.write("  not a zip: %s\n"%e)
+        PY
+        python3 q.py
+    - name: Upload
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: rma_loss_raw_${{ strategy.job-index }}
+        path: out/
 
