@@ -1,1 +1,52 @@
+name: wb-econ1
+'on': workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        ind:
+        - "NY.GDP.MKTP.KD.ZG"
+        - "NY.GDP.MKTP.KD"
+        - "NY.GDP.PCAP.KD.ZG"
+        - "EG.ELC.ACCS.ZS"
+    steps:
+    - name: Pull
+      env:
+        IND: ${{ matrix.ind }}
+      run: |
+        cat > q.py <<'PY'
+        import os,json,time,urllib.request,urllib.parse
+        UA={"User-Agent":"KAIM Research LLC data pull info@kaimresearch.com"}
+        os.makedirs("out",exist_ok=True); log=open("out/log.txt","a")
+        def get(u,tries=5,timeout=120,data=None,headers=None):
+            for k in range(tries):
+                try:
+                    h=dict(UA); h.update(headers or {})
+                    return urllib.request.urlopen(urllib.request.Request(u,data=data,headers=h),timeout=timeout).read()
+                except Exception as e:
+                    log.write("retry %s %s\n"%(u[:120],e)); log.flush(); time.sleep(5*(k+1))
+            raise SystemExit("failed "+u)
+
+        ind=os.environ["IND"]; allp=[]; page=1
+        while True:
+            u="https://api.worldbank.org/v2/country/all/indicator/%s?format=json&per_page=20000&date=1960:2026&page=%d"%(ind,page)
+            j=json.loads(get(u).decode())
+            if not isinstance(j,list) or len(j)<2 or j[1] is None: log.write("unexpected %s\n"%str(j)[:300]); break
+            allp+=j[1]
+            if page>=j[0]["pages"]: break
+            page+=1
+        json.dump(allp,open("out/wb_%s.json"%ind,"w"))
+        log.write("%s rows %d\n"%(ind,len(allp)))
+        PY
+        mkdir -p out && python3 q.py
+    - name: Upload
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: wb_econ_${{ strategy.job-index }}
+        path: out/
 
