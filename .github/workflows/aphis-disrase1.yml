@@ -1,1 +1,52 @@
+name: aphis-disease1
+'on': workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        pg:
+        - "hpai|https://www.aphis.usda.gov/livestock-poultry-disease/avian/avian-influenza/hpai-detections"
+        - "screwworm|https://www.aphis.usda.gov/livestock-poultry-disease/cattle/ticks/new-world-screwworm"
+        - "asf|https://www.aphis.usda.gov/livestock-poultry-disease/swine/african-swine-fever"
+        - "fmd|https://www.aphis.usda.gov/livestock-poultry-disease/cattle/foot-and-mouth-disease"
+    steps:
+    - name: Pull
+      env:
+        PG: ${{ matrix.pg }}
+      run: |
+        cat > q.py <<'PY'
+        import os,json,time,urllib.request,urllib.parse
+        UA={"User-Agent":"KAIM Research LLC data pull info@kaimresearch.com"}
+        os.makedirs("out",exist_ok=True); log=open("out/log.txt","a")
+        def get(u,tries=5,timeout=120,data=None,headers=None):
+            for k in range(tries):
+                try:
+                    h=dict(UA); h.update(headers or {})
+                    return urllib.request.urlopen(urllib.request.Request(u,data=data,headers=h),timeout=timeout).read()
+                except Exception as e:
+                    log.write("retry %s %s\n"%(u[:120],e)); log.flush(); time.sleep(5*(k+1))
+            raise SystemExit("failed "+u)
+
+        import re
+        tag,url=os.environ["PG"].split("|",1)
+        raw=get(url).decode("utf8","replace"); open("out/%s_page.html"%tag,"w").write(raw)
+        links=sorted(set(re.findall(r'href="([^"]+\.(?:csv|xlsx|xls|json|zip|pdf)[^"]*)"',raw,re.I)))
+        log.write("%s page %d bytes, %d data links\n"%(tag,len(raw),len(links)))
+        for i,l in enumerate(links[:15]):
+            l=urllib.parse.urljoin(url,l); log.write("link %s\n"%l)
+            try:
+                d=get(l,tries=2); open("out/%s_%02d_%s"%(tag,i,os.path.basename(l.split("?")[0])),"wb").write(d); log.write(" ok %d\n"%len(d))
+            except SystemExit as e: log.write(" fail\n")
+        PY
+        mkdir -p out && python3 q.py
+    - name: Upload
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: aphis_${{ strategy.job-index }}
+        path: out/
 
