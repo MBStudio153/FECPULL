@@ -1,1 +1,52 @@
+name: ofr-sloos-discovery1
+'on': workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        item:
+        - "ofr|https://www.financialresearch.gov/financial-stress-index/"
+        - "sloos|https://www.federalreserve.gov/data/sloos.htm"
+        - "ofrdata|https://www.financialresearch.gov/data/"
+    steps:
+    - name: Pull
+      env:
+        ITEM: ${{ matrix.item }}
+      run: |
+        cat > q.py <<'PY'
+        import os,re,time,urllib.request,urllib.parse,hashlib
+        UA={"User-Agent":"KAIM Research LLC data pull info@kaimresearch.com"}
+        os.makedirs("out",exist_ok=True); log=open("out/log.txt","a")
+        def get(u,tries=4,timeout=120):
+            for k in range(tries):
+                try: return urllib.request.urlopen(urllib.request.Request(u,headers=UA),timeout=timeout).read()
+                except Exception as e:
+                    log.write("retry %s %s\n"%(u[:150],e)); log.flush(); time.sleep(5*(k+1))
+            return None
+        g,u=os.environ["ITEM"].split("|",1)
+        t=get(u)
+        if t is None: raise SystemExit("failed "+u)
+        open("out/%s_page.html"%g,"wb").write(t); s=t.decode("utf8","ignore")
+        L=sorted(set(re.findall(r'href="([^"]+)"',s)))
+        cand=[l for l in L if re.search(r'\.(csv|xlsx?|zip|json|txt)(\?|$)|download|export|data',l,re.I)]
+        log.write("%s page %d bytes, %d links, %d candidates\n"%(g,len(t),len(L),len(cand)))
+        n=0
+        for l in cand:
+            log.write("  cand "+l+"\n")
+            if re.search(r'\.(csv|xlsx?|zip|json)(\?|$)',l,re.I) and n<8:
+                full=urllib.parse.urljoin(u,l); b=get(full,tries=2)
+                if b:
+                    n+=1; fn="out/%s_dl%d_%s"%(g,n,re.sub(r'[^A-Za-z0-9._-]','_',l.split("/")[-1].split("?")[0])[:60]); open(fn,"wb").write(b); log.write("  saved %s %d bytes from %s\n"%(fn,len(b),full))
+        PY
+        mkdir -p out && python3 q.py
+    - name: Upload
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: ofr_sloos_${{ strategy.job-index }}
+        path: out/
 
