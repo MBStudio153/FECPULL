@@ -1,1 +1,47 @@
+name: rma-loss1
+'on': workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        pg:
+        - "https://www.rma.usda.gov/tools-reports/causes-of-loss-historical-data"
+        - "https://www.rma.usda.gov/tools-reports/summary-of-business/cause-loss"
+    steps:
+    - name: Pull
+      env:
+        PG: ${{ matrix.pg }}
+      run: |
+        cat > q.py <<'PY'
+        import os,json,time,urllib.request,urllib.parse
+        UA={"User-Agent":"KAIM Research LLC data pull info@kaimresearch.com"}
+        os.makedirs("out",exist_ok=True); log=open("out/log.txt","a")
+        def get(u,tries=5,timeout=120,data=None,headers=None):
+            for k in range(tries):
+                try:
+                    h=dict(UA); h.update(headers or {})
+                    return urllib.request.urlopen(urllib.request.Request(u,data=data,headers=h),timeout=timeout).read()
+                except Exception as e:
+                    log.write("retry %s %s\n"%(u[:120],e)); log.flush(); time.sleep(5*(k+1))
+            raise SystemExit("failed "+u)
+
+        import re
+        url=os.environ["PG"]
+        raw=get(url).decode("utf8","replace"); tag=url.rstrip("/").split("/")[-1]
+        open("out/%s.html"%tag,"w").write(raw)
+        links=sorted(set(re.findall(r'href="([^"]+\.(?:zip|csv|xlsx|txt)[^"]*)"',raw,re.I)))
+        log.write("%s %d bytes, %d data links\n"%(url,len(raw),len(links)))
+        open("out/links_%s.txt"%tag,"w").write("\n".join(urllib.parse.urljoin(url,l) for l in links))
+        PY
+        mkdir -p out && python3 q.py
+    - name: Upload
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: rma_${{ strategy.job-index }}
+        path: out/
 
