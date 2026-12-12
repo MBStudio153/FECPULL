@@ -1,1 +1,40 @@
-
+name: ofr-fsi2
+'on': workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        item:
+        - "fsi.csv|https://www.financialresearch.gov/financial-stress-index/data/fsi.csv"
+    steps:
+    - name: Pull
+      env:
+        ITEM: ${{ matrix.item }}
+      run: |
+        cat > q.py <<'PY'
+        import os,re,time,urllib.request,urllib.parse
+        UA={"User-Agent":"KAIM Research LLC data pull info@kaimresearch.com"}
+        os.makedirs("out",exist_ok=True); log=open("out/log.txt","a")
+        def get(u,tries=4,timeout=180):
+            for k in range(tries):
+                try: return urllib.request.urlopen(urllib.request.Request(u,headers=UA),timeout=timeout).read()
+                except Exception as e:
+                    log.write("retry %s %s\n"%(u[:150],e)); log.flush(); time.sleep(5*(k+1))
+            return None
+        name,u=os.environ["ITEM"].split("|",1)
+        b=get(u)
+        if b is None: raise SystemExit("failed "+u)
+        fn=re.sub(r"[^A-Za-z0-9._-]","_",name)
+        open("out/"+fn,"wb").write(b); log.write("saved %s %d bytes from %s\n"%(fn,len(b),u))
+        PY
+        mkdir -p out && python3 q.py
+    - name: Upload
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: ofr_fsi_${{ strategy.job-index }}
+        path: out/
