@@ -1,1 +1,80 @@
-
+name: tips-auctions1
+'on': workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        item:
+        - "1997"
+        - "1998"
+        - "1999"
+        - "2000"
+        - "2001"
+        - "2002"
+        - "2003"
+        - "2004"
+        - "2005"
+        - "2006"
+        - "2007"
+        - "2008"
+        - "2009"
+        - "2010"
+        - "2011"
+        - "2012"
+        - "2013"
+        - "2014"
+        - "2015"
+        - "2016"
+        - "2017"
+        - "2018"
+        - "2019"
+        - "2020"
+        - "2021"
+        - "2022"
+        - "2023"
+        - "2024"
+        - "2025"
+        - "2026"
+    steps:
+    - name: Pull
+      env:
+        ITEM: ${{ matrix.item }}
+      run: |
+        cat > q.py <<'PY'
+        import os,re,time,urllib.request,urllib.parse,hashlib
+        UA={"User-Agent":"KAIM Research LLC data pull info@kaimresearch.com"}
+        os.makedirs("out",exist_ok=True); log=open("out/log.txt","a")
+        def get(u,tries=4,timeout=120):
+            for k in range(tries):
+                try: return urllib.request.urlopen(urllib.request.Request(u,headers=UA),timeout=timeout).read()
+                except Exception as e:
+                    log.write("retry %s %s\n"%(u[:150],e)); log.flush(); time.sleep(5*(k+1))
+            return None
+        import json
+        y=os.environ["ITEM"]
+        base="https://www.treasurydirect.gov/TA_WS/securities/search?startdate=%s-01-01&enddate=%s-12-31&format=json"%(y,y)
+        b=get(base+"&type=TIPS")
+        rows=[]
+        if b:
+            try: rows=json.loads(b.decode())
+            except Exception as e: log.write("parse fail %s\n"%e)
+        log.write("%s type=TIPS rows %d\n"%(y,len(rows)))
+        if not rows:
+            b=get(base)
+            if b:
+                try: rows=[r for r in json.loads(b.decode()) if str(r.get("tips","")).lower()=="yes"]
+                except Exception as e: log.write("parse fail2 %s\n"%e)
+            log.write("%s fallback tips rows %d\n"%(y,len(rows)))
+        json.dump(rows,open("out/tips_auctions_%s.json"%y,"w"))
+        PY
+        mkdir -p out && python3 q.py
+    - name: Upload
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: tips_auctions_${{ strategy.job-index }}
+        path: out/
