@@ -1,1 +1,52 @@
-
+name: eia-imf-tic1
+'on': workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        item:
+        - "eia_gas_weekly.xls|https://www.eia.gov/dnav/pet/xls/PET_PRI_GND_DCUS_NUS_W.xls"
+        - "eia_brent_hist.xls|https://www.eia.gov/dnav/pet/hist_xls/RBRTEd.xls"
+        - "eia_brent_page.html|https://www.eia.gov/dnav/pet/hist/RBRTED.htm"
+        - "imf_commodities.xlsx|https://www.imf.org/-/media/files/research/commodityprices/monthly/external-data.xlsx"
+        - "tic_mfh.html|https://ticdata.treasury.gov/resource-center/data-chart-center/tic/Pages/ticsec2.aspx"
+        - "fiscal_debt.json|https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v2/accounting/od/debt_to_penny?sort=-record_date&page%5Bsize%5D=5&format=json"
+    steps:
+    - name: Pull
+      env:
+        ITEM: ${{ matrix.item }}
+      run: |
+        cat > q.py <<'PY'
+        import os,re,time,urllib.request,urllib.parse
+        UA={"User-Agent":"KAIM Research LLC data pull info@kaimresearch.com"}
+        os.makedirs("out",exist_ok=True); log=open("out/log.txt","a")
+        def get(u,tries=4,timeout=180):
+            for k in range(tries):
+                try: return urllib.request.urlopen(urllib.request.Request(u,headers=UA),timeout=timeout).read()
+                except Exception as e:
+                    log.write("retry %s %s\n"%(u[:150],e)); log.flush(); time.sleep(5*(k+1))
+            return None
+        name,u=os.environ["ITEM"].split("|",1)
+        b=get(u)
+        if b is None: raise SystemExit("failed "+u)
+        fn=re.sub(r"[^A-Za-z0-9._-]","_",name)
+        open("out/"+fn,"wb").write(b); log.write("saved %s %d bytes from %s\n"%(fn,len(b),u))
+        if name.endswith(".html"):
+            s=b.decode("utf8","ignore"); L=sorted(set(re.findall(r'href="([^"]+)"',s)))
+            D=[l for l in L if re.search(r'\.(csv|xlsx?|zip|txt|json)(\?|$)',l,re.I)]
+            log.write("links %d, data links %d\n"%(len(L),len(D)))
+            for i,l in enumerate(D[:14]):
+                full=urllib.parse.urljoin(u,l); log.write("  data "+full+"\n"); d=get(full,tries=2)
+                if d: open("out/%s_f%d_%s"%(fn,i,re.sub(r"[^A-Za-z0-9._-]","_",l.split("/")[-1].split("?")[0])[:60]),"wb").write(d)
+        PY
+        mkdir -p out && python3 q.py
+    - name: Upload
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: eia_imf_${{ strategy.job-index }}
+        path: out/
