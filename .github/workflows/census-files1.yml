@@ -1,1 +1,54 @@
-
+name: census-files1
+'on': workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        item:
+        - "nrc_starts.xlsx|https://www.census.gov/construction/nrc/xls/starts_cust.xlsx"
+        - "nrs_price.xlsx|https://www.census.gov/construction/nrs/xls/price_cust.xlsx"
+        - "marts_current.xlsx|https://www.census.gov/retail/marts/www/marts_current.xlsx"
+        - "mrts_sales.xlsx|https://www.census.gov/retail/mrts/www/mrtssales92-present.xlsx"
+        - "hvs_histtabs.html|https://www.census.gov/housing/hvs/data/histtabs.html"
+        - "hvs_rates.html|https://www.census.gov/housing/hvs/data/rates.html"
+        - "hvs_charts.html|https://www.census.gov/housing/hvs/data/charts.html"
+        - "cps_h05.xlsx|https://www2.census.gov/programs-surveys/cps/tables/time-series/historical-income-households/h05.xlsx"
+    steps:
+    - name: Pull
+      env:
+        ITEM: ${{ matrix.item }}
+      run: |
+        cat > q.py <<'PY'
+        import os,re,time,urllib.request,urllib.parse
+        UA={"User-Agent":"KAIM Research LLC data pull info@kaimresearch.com"}
+        os.makedirs("out",exist_ok=True); log=open("out/log.txt","a")
+        def get(u,tries=4,timeout=180):
+            for k in range(tries):
+                try: return urllib.request.urlopen(urllib.request.Request(u,headers=UA),timeout=timeout).read()
+                except Exception as e:
+                    log.write("retry %s %s\n"%(u[:150],e)); log.flush(); time.sleep(5*(k+1))
+            return None
+        name,u=os.environ["ITEM"].split("|",1)
+        b=get(u)
+        if b is None: raise SystemExit("failed "+u)
+        fn=re.sub(r"[^A-Za-z0-9._-]","_",name)
+        open("out/"+fn,"wb").write(b); log.write("saved %s %d bytes from %s\n"%(fn,len(b),u))
+        if name.endswith(".html"):
+            s=b.decode("utf8","ignore"); L=sorted(set(re.findall(r'href="([^"]+)"',s)))
+            D=[l for l in L if re.search(r'\.(csv|xlsx?|zip|txt|json)(\?|$)',l,re.I)]
+            log.write("links %d, data links %d\n"%(len(L),len(D)))
+            for i,l in enumerate(D[:14]):
+                full=urllib.parse.urljoin(u,l); log.write("  data "+full+"\n"); d=get(full,tries=2)
+                if d: open("out/%s_f%d_%s"%(fn,i,re.sub(r"[^A-Za-z0-9._-]","_",l.split("/")[-1].split("?")[0])[:60]),"wb").write(d)
+        PY
+        mkdir -p out && python3 q.py
+    - name: Upload
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: census_files_${{ strategy.job-index }}
+        path: out/
