@@ -1,1 +1,54 @@
+name: bea-nipa-fred2
+'on': workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        tab:
+        - "NIPA|T20600|M"
+        - "NIPA|T20600|Q"
+        - "NIUnderlyingDetail|U20404|A"
+        - "NIUnderlyingDetail|U20404|Q"
+        - "LIST|NIPA|X"
+        - "LIST|NIUnderlyingDetail|X"
+    steps:
+    - name: Pull
+      env:
+        BEA_API_KEY: ${{ secrets.BEA_API_KEY }}
+        TAB: ${{ matrix.tab }}
+      run: |
+        cat > q.py <<'PY'
+        import os,json,time,urllib.request,urllib.parse
+        UA={"User-Agent":"KAIM Research LLC data pull info@kaimresearch.com"}
+        os.makedirs("out",exist_ok=True); log=open("out/log.txt","a")
+        def get(u,tries=5,timeout=120,data=None,headers=None):
+            for k in range(tries):
+                try:
+                    h=dict(UA); h.update(headers or {})
+                    return urllib.request.urlopen(urllib.request.Request(u,data=data,headers=h),timeout=timeout).read()
+                except Exception as e:
+                    log.write("retry %s %s\n"%(u[:120],e)); log.flush(); time.sleep(5*(k+1))
+            raise SystemExit("failed "+u)
 
+        ds,t,f=os.environ["TAB"].split("|")
+        if ds=="LIST":
+            q=urllib.parse.urlencode(dict(UserID=os.environ["BEA_API_KEY"],method="GetParameterValues",datasetname=t,ParameterName="TableName",ResultFormat="JSON"))
+            raw=get("https://apps.bea.gov/api/data?"+q).decode()
+            open("out/bea_tables_%s.json"%t,"w").write(raw.replace(os.environ["BEA_API_KEY"],"KEY")); log.write("list %s bytes %d\n"%(t,len(raw)))
+        else:
+            q=urllib.parse.urlencode(dict(UserID=os.environ["BEA_API_KEY"],method="GetData",datasetname=ds,TableName=t,Frequency=f,Year="ALL",ResultFormat="JSON"))
+            raw=get("https://apps.bea.gov/api/data?"+q).decode().replace(os.environ["BEA_API_KEY"],"KEY")
+            open("out/bea_%s_%s.json"%(t,f),"w").write(raw)
+            r=json.loads(raw)["BEAAPI"]; log.write("%s %s bytes %d err %s\n"%(t,f,len(raw),r.get("Error") or (r.get("Results") or {}).get("Error")))
+        PY
+        mkdir -p out && python3 q.py
+    - name: Upload
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: bea_nipa_fred2_${{ strategy.job-index }}
+        path: out/
