@@ -1,1 +1,81 @@
+name: census-acs-density1
+'on': workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  pull:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        include:
+          - {geo: county5, year: 2009, survey: acs5}
+          - {geo: county5, year: 2010, survey: acs5}
+          - {geo: county5, year: 2011, survey: acs5}
+          - {geo: county5, year: 2012, survey: acs5}
+          - {geo: county5, year: 2013, survey: acs5}
+          - {geo: county5, year: 2014, survey: acs5}
+          - {geo: county5, year: 2015, survey: acs5}
+          - {geo: county5, year: 2016, survey: acs5}
+          - {geo: county5, year: 2017, survey: acs5}
+          - {geo: county5, year: 2018, survey: acs5}
+          - {geo: county5, year: 2019, survey: acs5}
+          - {geo: county5, year: 2020, survey: acs5}
+          - {geo: county5, year: 2021, survey: acs5}
+          - {geo: county5, year: 2022, survey: acs5}
+          - {geo: county5, year: 2023, survey: acs5}
+          - {geo: county5, year: 2024, survey: acs5}
+          - {geo: gazetteer, year: 2025, survey: none}
+    steps:
+      - name: Census ACS 5-year county tables (all counties, one year per job) and the Census Gazetteer county land areas in square miles
+        env:
+          GEO_: ${{ matrix.geo }}
+          YEAR_: ${{ matrix.year }}
+          SURVEY_: ${{ matrix.survey }}
+          CENSUS_KEY: ${{ secrets.CENSUS_API_KEY }}
+        run: |
+          mkdir -p out
+          cat > q.py <<'PY'
+          import json, os, time, urllib.error, urllib.request
+          geo=os.environ["GEO_"]; yr=int(os.environ["YEAR_"]); sv=os.environ["SURVEY_"]; key=os.environ.get("CENSUS_KEY","")
+          UA={"User-Agent":"kaim-research/1.0 info@kaimresearch.com"}
+          log=open("out/log.txt","w")
+          def get(u,tries=3,timeout=180):
+              for a in range(tries):
+                  try: return urllib.request.urlopen(urllib.request.Request(u,headers=UA),timeout=timeout).read()
+                  except urllib.error.HTTPError as e:
+                      log.write("%s attempt %d HTTP %s\n"%(u[:140],a,e.code)); log.flush()
+                      if e.code in (400,404): return None
+                      time.sleep(10)
+                  except Exception as e:
+                      log.write("%s attempt %d %r\n"%(u[:140],a,e)); log.flush(); time.sleep(10)
+              return None
+          if geo=="gazetteer":
+              for y in (2025,2024,2023,2022,2021,2020):
+                  u="https://www2.census.gov/geo/docs/maps-data/data/gazetteer/%d_Gazetteer/%d_Gaz_counties_national.zip"%(y,y)
+                  b=get(u,tries=2)
+                  if b: open("out/gaz_counties_%d.zip"%y,"wb").write(b); log.write("saved %s %d bytes\n"%(u,len(b)))
+          else:
+              TABLES=["B01003","B25014","B25070","B17001","B23025","B25003","B25002"]
+              res={}
+              for tb in TABLES:
+                  u="https://api.census.gov/data/%d/acs/%s?get=NAME,group(%s)&for=county:*&in=state:*"%(yr,sv,tb)
+                  if key: u+="&key="+key
+                  b=get(u,tries=4,timeout=240)
+                  if b: res[tb]=json.loads(b.decode()); log.write("%s ok %d rows\n"%(tb,len(res[tb])-1))
+                  else: log.write("%s no data\n"%tb)
+                  time.sleep(1)
+              json.dump(res,open("out/acs5_county_%d.json"%yr,"w"))
+          log.close()
+          PY
+          python3 q.py
+          cat out/log.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: census-acs-density1-${{ matrix.geo }}-${{ matrix.year }}
+          path: out/
+          retention-days: 3
 
