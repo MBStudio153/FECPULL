@@ -1,1 +1,52 @@
+name: fiscal-interest1
+'on': workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        item:
+        - "interest_expense.json|https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v2/accounting/od/interest_expense?sort=record_date&page%5Bsize%5D=10000&format=json"
+        - "mts_table_9_p1.json|https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v1/accounting/mts/mts_table_9?sort=record_date&page%5Bsize%5D=5000&page%5Bnumber%5D=1&format=json"
+        - "mts_table_9_p2.json|https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v1/accounting/mts/mts_table_9?sort=record_date&page%5Bsize%5D=5000&page%5Bnumber%5D=2&format=json"
+        - "mts_table_9_p3.json|https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v1/accounting/mts/mts_table_9?sort=record_date&page%5Bsize%5D=5000&page%5Bnumber%5D=3&format=json"
+        - "mts_table_9_p4.json|https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v1/accounting/mts/mts_table_9?sort=record_date&page%5Bsize%5D=5000&page%5Bnumber%5D=4&format=json"
+    steps:
+    - name: Pull
+      env:
+        ITEM: ${{ matrix.item }}
+      run: |
+        cat > q.py <<'PY'
+        import os,re,time,urllib.request,urllib.parse
+        UA={"User-Agent":"KAIM Research LLC data pull info@kaimresearch.com"}
+        os.makedirs("out",exist_ok=True); log=open("out/log.txt","a")
+        def get(u,tries=4,timeout=180):
+            for k in range(tries):
+                try: return urllib.request.urlopen(urllib.request.Request(u,headers=UA),timeout=timeout).read()
+                except Exception as e:
+                    log.write("retry %s %s\n"%(u[:150],e)); log.flush(); time.sleep(5*(k+1))
+            return None
+        name,u=os.environ["ITEM"].split("|",1)
+        b=get(u)
+        if b is None: raise SystemExit("failed "+u)
+        fn=re.sub(r"[^A-Za-z0-9._-]","_",name)
+        open("out/"+fn,"wb").write(b); log.write("saved %s %d bytes from %s\n"%(fn,len(b),u))
+        if name.endswith(".html"):
+            s=b.decode("utf8","ignore"); L=sorted(set(re.findall(r'href="([^"]+)"',s)))
+            D=[l for l in L if re.search(r'\.(csv|xlsx?|zip|txt|json)(\?|$)',l,re.I)]
+            log.write("links %d, data links %d\n"%(len(L),len(D)))
+            for i,l in enumerate(D[:14]):
+                full=urllib.parse.urljoin(u,l); log.write("  data "+full+"\n"); d=get(full,tries=2)
+                if d: open("out/%s_f%d_%s"%(fn,i,re.sub(r"[^A-Za-z0-9._-]","_",l.split("/")[-1].split("?")[0])[:60]),"wb").write(d)
+        PY
+        mkdir -p out && python3 q.py
+    - name: Upload
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: fiscal_int_${{ strategy.job-index }}
+        path: out/
 
