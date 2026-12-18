@@ -1,1 +1,75 @@
+name: whitehouse-releases1
+'on':
+  workflow_dispatch:
+jobs:
+  pull:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: List dated White House posts (site feed, sitemaps, archive index)
+        run: |
+          mkdir -p out
+          cat > pull.py <<'PY'
+          import json, time, urllib.request, urllib.parse
+          UA = {"User-Agent": "Mozilla/5.0 (KAIM Research data pull; contact info@example.com)"}
+          log = open("out/log.txt", "w")
+          def say(m):
+              print(m, flush=True); log.write(m + "\n"); log.flush()
+          def get(url, tries=3, wait=20, timeout=120):
+              for i in range(tries):
+                  try:
+                      req = urllib.request.Request(url, headers=UA)
+                      with urllib.request.urlopen(req, timeout=timeout) as r:
+                          return r.read(), dict(r.headers)
+                  except Exception as e:
+                      say("ERR %s attempt %d %r" % (url, i, e))
+                      time.sleep(wait * (i + 1))
+              return None, {}
+          # 1. WordPress post feed on the current and archived White House sites
+          for host in ["www.whitehouse.gov", "trumpwhitehouse.archives.gov", "bidenwhitehouse.archives.gov", "obamawhitehouse.archives.gov"]:
+              base = "https://%s/wp-json/wp/v2/posts?per_page=100&_fields=id,date,link,title,type&page=" % host
+              out = open("out/wp_%s.ndjson" % host, "w")
+              page, total = 1, 0
+              while page <= 400:
+                  b, h = get(base + str(page), tries=2)
+                  if not b:
+                      break
+                  try:
+                      rows = json.loads(b)
+                  except Exception:
+                      say("%s page %d not JSON" % (host, page)); break
+                  if not isinstance(rows, list) or not rows:
+                      break
+                  for r in rows:
+                      out.write(json.dumps({"id": r.get("id"), "date": r.get("date"), "link": r.get("link"), "title": (r.get("title") or {}).get("rendered")}) + "\n")
+                  total += len(rows)
+                  if page == 1:
+                      say("%s X-WP-Total=%s TotalPages=%s" % (host, h.get("X-WP-Total"), h.get("X-WP-TotalPages")))
+                  page += 1
+                  time.sleep(1)
+              out.close(); say("%s wp-json rows saved: %d" % (host, total))
+          # 2. sitemaps
+          for name, url in [("sitemap.xml", "https://www.whitehouse.gov/sitemap.xml"), ("wp-sitemap.xml", "https://www.whitehouse.gov/wp-sitemap.xml"), ("robots.txt", "https://www.whitehouse.gov/robots.txt")]:
+              b, h = get(url, tries=2)
+              if b:
+                  open("out/" + name.replace("/", "_"), "wb").write(b); say("200 %s len=%d" % (url, len(b)))
+          # 3. Internet Archive capture index, first capture per URL, for the press-office paths
+          for tag, pre in [("current_briefings", "whitehouse.gov/briefings-statements/"), ("current_presidential", "whitehouse.gov/presidential-actions/"),
+                           ("trump1", "trumpwhitehouse.archives.gov/briefings-statements/"), ("biden", "bidenwhitehouse.archives.gov/briefing-room/"),
+                           ("obama", "obamawhitehouse.archives.gov/the-press-office/")]:
+              q = urllib.parse.urlencode({"url": pre, "matchType": "prefix", "output": "json", "fl": "timestamp,original,statuscode", "collapse": "urlkey", "filter": "statuscode:200", "limit": "200000"})
+              b, h = get("https://web.archive.org/cdx/search/cdx?" + q, tries=2, timeout=300)
+              if b:
+                  open("out/cdx_%s.json" % tag, "wb").write(b)
+                  try: say("cdx %s rows=%d" % (tag, len(json.loads(b)) - 1))
+                  except Exception: say("cdx %s unparsed len=%d" % (tag, len(b)))
+              time.sleep(5)
+          PY
+          python3 pull.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: whitehouse-releases1
+          path: out/
 
