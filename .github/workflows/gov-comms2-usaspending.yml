@@ -1,1 +1,110 @@
+name: gov-comms2-usaspending
+'on': workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include: [{"tag": "usaspending_pr_ads", "kind": "usa", "y0": "2008", "y1": "2026"}]
+    steps:
+      - name: Government communications staff (BLS OEWS public relations and reporter occupations in federal, state and local government) and federal public relations and advertising contract obligations (USAspending)
+        continue-on-error: true
+        env:
+          TAG_: ${{ matrix.tag }}
+          KIND_: ${{ matrix.kind }}
+          Y0_: ${{ matrix.y0 }}
+          Y1_: ${{ matrix.y1 }}
+        run: |
+          mkdir -p out work
+          pip install openpyxl xlrd pandas >/dev/null 2>&1 || true
+          cat > g.py <<'PY'
+          import os, io, re, csv, json, time, zipfile, urllib.request
+          kind = os.environ["KIND_"]; y0 = int(os.environ["Y0_"]); y1 = int(os.environ["Y1_"])
+          log = open("out/log.txt", "w")
+          UA = {"User-Agent": "kaim-research/1.0 (info@example.com)"}
+          def get(url, tries=4, dest=None, data=None, headers=None):
+              for a in range(tries):
+                  try:
+                      req = urllib.request.Request(url, data=data, headers=headers or UA)
+                      resp = urllib.request.urlopen(req, timeout=300)
+                      if dest:
+                          with open(dest, "wb") as f:
+                              while True:
+                                  b = resp.read(1 << 20)
+                                  if not b: break
+                                  f.write(b)
+                          return True
+                      return resp.read()
+                  except Exception as e:
+                      body_ = ""
+                      try: body_ = e.read().decode()[:600]
+                      except Exception: pass
+                      log.write("attempt %d %s %s %s\n" % (a, url, repr(e)[:200], body_)); log.flush()
+                      if "422" in repr(e): return None
+                      if "404" in repr(e): return None
+                      time.sleep(15 * (a + 1))
+              return None
+          if kind == "oews":
+              import openpyxl, pandas as pd
+              GOV = {"999100", "999200", "999300", "000000"}
+              OCC = {"27-3031", "11-2031", "11-2032", "27-3022", "27-3023", "27-3041", "00-0000"}
+              out = open("out/oews_gov_%d_%d.tsv" % (y0, y1), "w")
+              def line(yr, mem, sh, kd, cells):
+                  out.write("\t".join([str(yr), mem, sh, kd] + [("" if c is None else str(c).replace("\t", " ").replace("\n", " ")) for c in cells]) + "\n")
+              def scan(yr, mem, sh, it):
+                  ni = oi = None; n = 0
+                  for i, r in enumerate(it):
+                      cells = list(r)
+                      if ni is None:
+                          up = [str(c).strip().upper() if c is not None else "" for c in cells]
+                          if "NAICS" in up and "OCC_CODE" in up:
+                              ni = up.index("NAICS"); oi = up.index("OCC_CODE"); line(yr, mem, sh, "HEADER", cells)
+                          elif i > 5: return n
+                          continue
+                      if len(cells) > max(ni, oi) and cells[ni] is not None and str(cells[ni]).strip() in GOV and str(cells[oi]).strip() in OCC:
+                          line(yr, mem, sh, "ROW", cells); n += 1
+                  return n
+              for yr in range(y0, y1 + 1):
+                  z = "work/o%d.zip" % yr
+                  if not get("https://www.bls.gov/oes/special-requests/oesm%02din4.zip" % (yr % 100), dest=z):
+                      log.write("YEAR %d zip MISSING\n" % yr); log.flush(); continue
+                  zf = zipfile.ZipFile(z); hit = 0
+                  for nm in zf.namelist():
+                      low = nm.lower()
+                      if not (low.endswith(".xlsx") or low.endswith(".xls")) or "field_desc" in low or "file_desc" in low: continue
+                      try:
+                          data = zf.read(nm)
+                          if low.endswith(".xlsx"):
+                              wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+                              for ws in wb.worksheets: hit += scan(yr, nm, ws.title, ws.iter_rows(values_only=True))
+                          else:
+                              for sn, df in pd.read_excel(io.BytesIO(data), sheet_name=None, header=None, dtype=str).items(): hit += scan(yr, nm, sn, df.values.tolist())
+                      except Exception as e:
+                          log.write("YEAR %d member %s error %s\n" % (yr, nm, repr(e)[:200]))
+                  log.write("YEAR %d matched %d\n" % (yr, hit)); log.flush(); os.remove(z)
+              out.close()
+          else:
+              out = open("out/usaspending_pr_ads.tsv", "w"); out.write("psc\tfiscal_year\tobligations\traw\n")
+              url = "https://api.usaspending.gov/api/v2/search/spending_over_time/"
+              for psc in ("R708", "R701"):
+                  body = {"group": "fiscal_year", "filters": {"time_period": [{"start_date": "%d-10-01" % (y0 - 1), "end_date": "%d-09-30" % y1}], "psc_codes": [psc], "award_type_codes": ["A", "B", "C", "D"]}}
+                  raw = get(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json", "User-Agent": UA["User-Agent"]})
+                  if raw is None: log.write("PSC %s no response\n" % psc); continue
+                  js = json.loads(raw.decode())
+                  open("out/usaspending_%s.json" % psc, "w").write(json.dumps(js))
+                  for r in js.get("results", []):
+                      out.write("%s\t%s\t%s\t%s\n" % (psc, r["time_period"]["fiscal_year"], r.get("aggregated_amount"), json.dumps(r)))
+                  log.write("PSC %s rows %d\n" % (psc, len(js.get("results", []))))
+              out.close()
+          log.close()
+          PY
+          python3 g.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gov-comms2-usaspending-${{ matrix.tag }}
+          path: out/
 
