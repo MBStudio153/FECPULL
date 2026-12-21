@@ -1,1 +1,97 @@
+name: state-gaps2-missing
+'on': workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        include: [{"tag": "bls_unemp", "kind": "bls", "suffix": "0000000000003", "prefix": "LASST", "note": "unemployment rate, seasonally adjusted"}, {"tag": "bls_emppop", "kind": "bls", "suffix": "0000000000007", "prefix": "LAUST", "note": "employment-population ratio"}, {"tag": "bls_lfpr", "kind": "bls", "suffix": "0000000000008", "prefix": "LAUST", "note": "labor force participation rate"}, {"tag": "bls_payroll", "kind": "bls", "suffix": "00000000001", "prefix": "SMU", "note": "total nonfarm employment"}, {"tag": "bea_state", "kind": "bea"}, {"tag": "acs_2010", "kind": "acs", "y0": "2010", "y1": "2010"}]
+    steps:
+      - name: Missing state data only (BLS 25 states missed by the 25-series cap for 2005 to 2024, then all 51 for 2025 to 2026; BEA state series; ACS 2010), 25 series and 10 years per request
+        continue-on-error: true
+        env:
+          BLS_API_KEY: ${{ secrets.BLS_API_KEY }}
+          BEA_API_KEY: ${{ secrets.BEA_API_KEY }}
+          CENSUS_API_KEY: ${{ secrets.CENSUS_API_KEY }}
+          KIND_: ${{ matrix.kind }}
+          TAG_: ${{ matrix.tag }}
+          PREFIX_: ${{ matrix.prefix }}
+          SUFFIX_: ${{ matrix.suffix }}
+          Y0_: ${{ matrix.y0 }}
+          Y1_: ${{ matrix.y1 }}
+        run: |
+          mkdir -p out
+          cat > q.py <<'PY'
+          import os, json, time, urllib.request, urllib.parse
+          kind = os.environ["KIND_"]; tag = os.environ["TAG_"]
+          log = open("out/log.txt", "w")
+          def get(url, data=None, headers=None):
+              last = ""
+              for a in range(6):
+                  try:
+                      req = urllib.request.Request(url, data=data, headers=headers or {"User-Agent": "kaim-research/1.0"})
+                      return urllib.request.urlopen(req, timeout=120).read().decode("utf-8", "replace")
+                  except Exception as e:
+                      last = repr(e)[:200]
+                      for k in ("CENSUS_API_KEY", "BEA_API_KEY", "BLS_API_KEY"):
+                          v = os.environ.get(k, "")
+                          if v: last = last.replace(v, "KEY")
+                      log.write("attempt %d %s\n" % (a, last)); log.flush()
+                      if "400" in last or "404" in last: return None
+                      time.sleep(30 * (a + 1))
+              return None
+          if kind == "bls":
+              ALL = "01 02 04 05 06 08 09 10 11 12 13 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 44 45 46 47 48 49 50 51 53 54 55 56".split()
+              MISSING = [f for f in ALL if 29 <= int(f) <= 55]
+              def sid(f):
+                  return "SMU" + f + "000000000000001" if os.environ["PREFIX_"] == "SMU" else os.environ["PREFIX_"] + f + os.environ["SUFFIX_"]
+              tasks = [(MISSING, 2005, 2014), (MISSING, 2015, 2024), (ALL, 2025, 2026)]
+              out = open("out/%s_gaps_summary.tsv" % tag, "w"); out.write("series_id\tyear\tperiod\tvalue\tfootnotes\n")
+              for fips, y0, y1 in tasks:
+                  ids = [sid(f) for f in fips]
+                  for i in range(0, len(ids), 25):
+                      body = json.dumps({"seriesid": ids[i:i+25], "startyear": str(y0), "endyear": str(y1), "registrationkey": os.environ["BLS_API_KEY"]}).encode()
+                      raw = get("https://api.bls.gov/publicAPI/v2/timeseries/data/", body, {"Content-type": "application/json"})
+                      if raw is None: log.write("%d-%d chunk %d MISSING\n" % (y0, y1, i)); continue
+                      r = json.loads(raw); log.write("%d-%d chunk %d status=%s messages=%s\n" % (y0, y1, i, r.get("status"), r.get("message"))); log.flush()
+                      for s in r.get("Results", {}).get("series", []):
+                          for d in s["data"]:
+                              fn = ";".join(x.get("text", "") for x in d.get("footnotes", []) if x)
+                              out.write("%s\t%s\t%s\t%s\t%s\n" % (s["seriesID"], d["year"], d["period"], d["value"], fn))
+                      time.sleep(10)
+              out.close()
+          elif kind == "bea":
+              key = os.environ.get("BEA_API_KEY", "")
+              if not key: log.write("BEA_API_KEY secret is empty in this repository: add it under Settings, Secrets and variables, Actions\n")
+              else:
+                  for name, table, line in [("per_capita_income", "SAINC1", "3"), ("real_gdp", "SAGDP9", "1")]:
+                      q = {"UserID": key, "method": "GetData", "datasetname": "Regional", "TableName": table, "LineCode": line, "GeoFips": "STATE", "Year": "ALL", "ResultFormat": "JSON"}
+                      raw = get("https://apps.bea.gov/api/data?" + urllib.parse.urlencode(q))
+                      if raw is None: log.write("%s MISSING\n" % name); continue
+                      raw = raw.replace(key, "KEY")
+                      open("out/bea_%s.json" % name, "w").write(raw); log.write("%s len=%d error=%s\n" % (name, len(raw), "Error" in raw[:2000] and "APIErrorCode" in raw)); log.flush(); time.sleep(5)
+          else:
+              key = os.environ.get("CENSUS_API_KEY", "")
+              VARS = ["NAME", "B17001_001E", "B17001_002E", "B19013_001E", "B19083_001E", "B25064_001E", "B23025_003E", "B23025_005E"]
+              yr = int(os.environ["Y0_"])
+              raw = get("https://api.census.gov/data/%d/acs/acs1?get=%s&for=state:*&key=%s" % (yr, ",".join(VARS), key))
+              if raw is not None:
+                  open("out/acs1_%d.json" % yr, "w").write(raw); log.write("%d all variables ok\n" % yr)
+              else:
+                  log.write("%d full request rejected, trying one variable at a time (Census answers 400 when a variable did not exist that year)\n" % yr)
+                  for v in VARS[1:]:
+                      r1 = get("https://api.census.gov/data/%d/acs/acs1?get=NAME,%s&for=state:*&key=%s" % (yr, v, key))
+                      if r1 is None: log.write("%s not available in %d\n" % (v, yr)); continue
+                      open("out/acs1_%d_%s.json" % (yr, v), "w").write(r1); log.write("%s ok\n" % v); time.sleep(3)
+          log.close()
+          PY
+          python3 q.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: state-gaps2-${{ matrix.tag }}
+          path: out/
 
