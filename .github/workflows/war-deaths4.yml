@@ -1,1 +1,178 @@
+name: war-deaths4
+'on': workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: UCDP battle deaths, UN world population, per million
+        continue-on-error: true
+        run: |
+          mkdir -p out raw
+          cat > w.py <<'PY'
+          import csv, gzip, io, json, re, urllib.request, zipfile, statistics
+          log = open("out/log.txt", "w")
+          def say(m):
+              log.write(m + "\n"); log.flush(); print(m)
+          def get(url):
+              req = urllib.request.Request(url, headers={"User-Agent": "kaim-research/1.0"})
+              return urllib.request.urlopen(req, timeout=180).read()
+          # 1. UCDP Battle-Related Deaths Dataset, conflict level (CC BY 4.0)
+          ucdp = None
+          for u in ["https://ucdp.uu.se/downloads/brd/ucdp-brd-conf-261-csv.zip"]:
+              try:
+                  ucdp = get(u); say("ucdp ok %s %d bytes" % (u, len(ucdp))); break
+              except Exception as e:
+                  say("ucdp FAIL %s %r" % (u, e))
+          rows = []
+          if ucdp:
+              z = zipfile.ZipFile(io.BytesIO(ucdp))
+              say("ucdp zip members: %s" % z.namelist())
+              name = [n for n in z.namelist() if n.lower().endswith(".csv")][0]
+              raw = z.read(name).decode("utf-8-sig", "replace")
+              open("raw/ucdp_brd_conf_261.csv", "w").write(raw)
+              rd = csv.DictReader(io.StringIO(raw))
+              say("ucdp columns: %s" % rd.fieldnames)
+              rows = list(rd)
+              say("ucdp rows: %d" % len(rows))
+          # 2. UN World Population Prospects 2024 (CC BY 3.0 IGO)
+          pop = {}
+          cands = [
+            "https://population.un.org/wpp/assets/Excel%20Files/1_Indicator%20(Standard)/CSV_FILES/WPP2024_TotalPopulationBySex.csv.gz",
+            "https://population.un.org/wpp/assets/Excel%20Files/1_Indicator%20(Standard)/WPP2024_CSV_files_update.zip",
+          ]
+          for u in cands:
+              try:
+                  b = get(u); say("wpp ok %s %d bytes" % (u, len(b)))
+                  if u.endswith(".gz"):
+                      txt = gzip.decompress(b).decode("utf-8", "replace")
+                  else:
+                      z = zipfile.ZipFile(io.BytesIO(b)); say("wpp zip members: %s" % z.namelist())
+                      nm = [n for n in z.namelist() if "TotalPopulationBySex" in n][0]
+                      txt = z.read(nm).decode("utf-8", "replace")
+                      if nm.endswith(".gz"): txt = gzip.decompress(z.read(nm)).decode("utf-8", "replace")
+                  open("raw/wpp2024_total_population_by_sex.csv", "w").write(txt)
+                  rd = csv.DictReader(io.StringIO(txt)); say("wpp columns: %s" % rd.fieldnames)
+                  wout = csv.writer(open("out/wpp2024_world_population_medium.csv", "w", newline=""))
+                  wout.writerow(["year", "population_july1_thousands", "variant"])
+                  for r in rd:
+                      if r.get("Location") == "World" and r.get("Variant") == "Medium":
+                          pop[int(r["Time"])] = float(r["PopTotal"]) * 1000.0
+                          wout.writerow([r["Time"], r["PopTotal"], "Medium"])
+                  say("wpp world years: %d (%s to %s)" % (len(pop), min(pop), max(pop)))
+                  break
+              except Exception as e:
+                  say("wpp FAIL %s %r" % (u, e))
+          # 3. Compute world battle-related deaths per million (UCDP best, low, high)
+          def col(names, *keys):
+              for n in names:
+                  l = n.lower()
+                  if all(k in l for k in keys): return n
+          if rows and pop:
+              names = list(rows[0].keys())
+              ycol = col(names, "year")
+              best = col(names, "best"); low = col(names, "low"); high = col(names, "high")
+              tcol = col(names, "type")
+              say("using cols year=%s best=%s low=%s high=%s type=%s" % (ycol, best, low, high, tcol))
+              agg = {}
+              for r in rows:
+                  y = int(float(r[ycol]))
+                  a = agg.setdefault(y, {"best": 0.0, "low": 0.0, "high": 0.0, "n": 0, "types": {}})
+                  for k, c in (("best", best), ("low", low), ("high", high)):
+                      try: a[k] += float(r[c])
+                      except Exception: pass
+                  a["n"] += 1
+                  if tcol:
+                      t = r[tcol]
+                      try: a["types"][t] = a["types"].get(t, 0.0) + float(r[best])
+                      except Exception: pass
+              out = csv.writer(open("out/war_deaths_per_million_world.csv", "w", newline=""))
+              out.writerow(["year","conflicts_listed","battle_deaths_best","battle_deaths_low","battle_deaths_high","world_population_july1","deaths_per_million_best","deaths_per_million_low","deaths_per_million_high","population_basis"])
+              series = []
+              for y in sorted(agg):
+                  a = agg[y]; p = pop.get(y)
+                  if not p: continue
+                  basis = "UN WPP 2024 estimate" if y <= 2023 else "UN WPP 2024 medium-variant projection"
+                  pm = a["best"] / p * 1e6
+                  series.append((y, pm))
+                  out.writerow([y, a["n"], a["best"], a["low"], a["high"], int(p), round(pm, 3), round(a["low"]/p*1e6, 3), round(a["high"]/p*1e6, 3), basis])
+              if series:
+                  vals = [v for _, v in series]
+                  worst = max(series, key=lambda s: s[1])
+                  say("series %d-%d, years=%d, worst year=%d (%.3f per million), median=%.3f, latest=%d (%.3f)" % (series[0][0], series[-1][0], len(series), worst[0], worst[1], statistics.median(vals), series[-1][0], series[-1][1]))
+              json.dump({str(y): agg[y]["types"] for y in sorted(agg)}, open("out/war_deaths_by_conflict_type.json", "w"), indent=1)
+          # 3b. UCDP one-sided violence (civilians) and non-state conflict deaths, per million (CC BY 4.0)
+          def per_million(label, url, outname):
+              try:
+                  b = get(url); say("%s ok %d bytes" % (label, len(b)))
+                  z = zipfile.ZipFile(io.BytesIO(b)); nm = [n for n in z.namelist() if n.lower().endswith(".csv")][0]
+                  raw = z.read(nm).decode("utf-8-sig", "replace")
+                  open("raw/%s_raw.csv" % label, "w").write(raw)
+                  rd = csv.DictReader(io.StringIO(raw)); rr = list(rd); names = rd.fieldnames
+                  say("%s columns: %s rows: %d" % (label, names, len(rr)))
+                  yc = col(names, "year"); bc = col(names, "best"); lc = col(names, "low"); hc = col(names, "high")
+                  say("%s using year=%s best=%s low=%s high=%s" % (label, yc, bc, lc, hc))
+                  ag = {}
+                  for r in rr:
+                      y = int(float(r[yc])); a = ag.setdefault(y, [0.0, 0.0, 0.0, 0])
+                      for i, c in enumerate((bc, lc, hc)):
+                          try: a[i] += float(r[c])
+                          except Exception: pass
+                      a[3] += 1
+                  w = csv.writer(open("out/" + outname, "w", newline=""))
+                  w.writerow(["year","rows_listed","deaths_best","deaths_low","deaths_high","world_population_july1","deaths_per_million_best","population_basis"])
+                  for y in sorted(ag):
+                      p = pop.get(y)
+                      if not p: continue
+                      w.writerow([y, ag[y][3], ag[y][0], ag[y][1], ag[y][2], int(p), round(ag[y][0]/p*1e6, 3), "UN WPP 2024 estimate" if y <= 2023 else "UN WPP 2024 medium-variant projection"])
+              except Exception as e:
+                  say("%s FAIL %r" % (label, e))
+          if pop:
+              per_million("ucdp_onesided_261", "https://ucdp.uu.se/downloads/nsos/ucdp-onesided-261-csv.zip", "civilians_one_sided_per_million_world.csv")
+              per_million("ucdp_nonstate_261", "https://ucdp.uu.se/downloads/nsos/ucdp-nonstate-261-csv.zip", "nonstate_conflict_deaths_per_million_world.csv")
+          # 3c. US government sources, saved raw
+          import subprocess
+          for nm, u in [
+            ("va_casualties_in_americas_wars.csv", "https://www.data.va.gov/api/v3/views/m8tq-nrq3/export.csv?accessType=DOWNLOAD"),
+            ("va_americas_wars_fact_sheet_nov2023.pdf", "https://www.va.gov/opa/publications/factsheets/fs_americas_wars.pdf"),
+            ("dod_1057_civcas_2021.pdf", "https://media.defense.gov/2022/Sep/27/2003086234/-1/-1/1/ANNUAL-REPORT-ON-CIVILIAN-CASUALTIES-IN-CONNECTION-WITH-UNITED-STATES-MILITARY-OPERATIONS-IN-2021.PDF"),
+            ("dod_1057_civcas_2022.pdf", "https://media.defense.gov/2024/Apr/25/2003449887/-1/-1/0/CY2022-ANNUAL-REPORT-ON-CIVILIAN-CASUALTIES-IN-U.S.-MILITARY-OPERATIONS.PDF"),
+            ("dod_1057_civcas_2024.pdf", "https://policy.defense.gov/Portals/11/Documents/CHMR/TAB%20B-2024_1057_Report_final.pdf"),
+            ("dod_1057_civcas_2025.pdf", "https://policy.war.gov/Portals/11/Documents/CHMR/TAB-2025_1057_Report%208.6.2026%20%28508-final%29.pdf"),
+            ("crs_rl32492_2020.pdf", "https://sgp.fas.org/crs/natsec/RL32492.pdf"),
+          ]:
+              try:
+                  b = get(u); open("raw/" + nm, "wb").write(b); say("saved %s %d bytes" % (nm, len(b)))
+                  if nm.endswith(".pdf"):
+                      subprocess.run(["pdftotext", "-layout", "raw/" + nm, "raw/" + nm[:-4] + ".txt"], check=False)
+              except Exception as e:
+                  say("FAIL %s %r" % (nm, e))
+          # 4. Pre-1989: PRIO Battle Deaths Dataset only (PRIO states its research data is publicly available; reuse confirmation requested). Correlates of War excluded: its terms forbid commercial use and redistribution.
+          for nm, u in [
+            ("prio_battle_deaths_v3.1.xls", "https://cdn.cloud.prio.org/files/d21ef702-a546-45a8-b3c9-5b520dcc1239/PRIO%20Battle%20Deaths%20Dataset%2031.xls?inline=true"),
+          ]:
+              try:
+                  b = get(u); open("raw/" + nm, "wb").write(b); say("saved %s %d bytes" % (nm, len(b)))
+              except Exception as e:
+                  say("FAIL %s %r" % (nm, e))
+          log.close()
+          PY
+          python3 w.py
+      - name: Move large raw files aside
+        if: always()
+        run: |
+          mkdir -p big
+          mv raw/*.pdf raw/wpp2024_total_population_by_sex.csv big/ 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: war-deaths4
+          path: |
+            out/
+            raw/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: war-deaths4-big
+          path: big/
 
