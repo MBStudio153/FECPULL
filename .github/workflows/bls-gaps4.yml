@@ -1,1 +1,38 @@
+name: bls-gaps4-2025
+'on': workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: BLS Public Data API, all-items CPI-U (not seasonally adjusted and seasonally adjusted), PPI final demand, JOLTS total job openings the ATUS series TUU10101AA01000247, unemployment rate, labor force participation, total nonfarm payrolls and average hourly earnings, January 2025 to the latest month
+        continue-on-error: true
+        env:
+          BLS_API_KEY: ${{ secrets.BLS_API_KEY }}
+        run: |
+          mkdir -p out
+          cat > q.py <<'PY'
+          import os, json, time, urllib.request
+          log = open("out/log.txt", "w")
+          body = json.dumps({"seriesid": ["CUUR0000SA0", "CUSR0000SA0", "WPUFD4", "JTS000000000000000JOL", "TUU10101AA01000247", "LNS14000000", "LNS11300000", "CES0000000001", "CES0500000003"], "startyear": "2025", "endyear": "2026", "registrationkey": os.environ["BLS_API_KEY"]}).encode()
+          for a in range(4):
+              try:
+                  req = urllib.request.Request("https://api.bls.gov/publicAPI/v2/timeseries/data/", data=body, headers={"Content-Type": "application/json"})
+                  txt = urllib.request.urlopen(req, timeout=120).read().decode()
+                  d = json.loads(txt)
+                  log.write("status=%s messages=%s\n" % (d.get("status"), d.get("message")))
+                  d.pop("registrationkey", None)
+                  json.dump(d, open("out/bls_2025_2026.json", "w"))
+                  break
+              except Exception as e:
+                  log.write("attempt %d %r\n" % (a, str(e)[:200])); log.flush(); time.sleep(30 * (a + 1))
+          log.close()
+          PY
+          python3 q.py
+          grep -c registrationkey out/bls_2025_2026.json || true
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: bls-gaps4-2025
+          path: out
 
