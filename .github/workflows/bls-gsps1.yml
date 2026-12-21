@@ -1,1 +1,60 @@
+name: bls-gaps1
+'on': workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        include: [{"tag": "prices", "series": "CUUR0000SA0,CUSR0000SA0,WPUFD4"}, {"tag": "labor", "series": "LNS14000000,LNS11300000,CES0000000001,CES0500000003"}, {"tag": "other", "series": "JTS000000000000000JOL,TUU10101AA01000247"}]
+    steps:
+      - name: BLS Public Data API, core series with footnotes 2005 to latest (gaps in published government data)
+        continue-on-error: true
+        env:
+          BLS_API_KEY: ${{ secrets.BLS_API_KEY }}
+          SERIES_: ${{ matrix.series }}
+          TAG_: ${{ matrix.tag }}
+        run: |
+          mkdir -p out
+          cat > q.py <<'PY'
+          import os, json, time, urllib.request
+          key = os.environ["BLS_API_KEY"]
+          series = os.environ["SERIES_"].split(",")
+          log = open("out/log.txt", "w")
+          url = "https://api.bls.gov/publicAPI/v2/timeseries/data/"
+          summary = open("out/gaps_summary.tsv", "w")
+          summary.write("series_id\tyear\tperiod\tvalue\tfootnotes\n")
+          for (y0, y1) in [(2005, 2014), (2015, 2026)]:
+              body = json.dumps({"seriesid": series, "startyear": str(y0), "endyear": str(y1), "registrationkey": key}).encode()
+              for a in range(8):
+                  try:
+                      req = urllib.request.Request(url, data=body, headers={"Content-type": "application/json"})
+                      r = json.loads(urllib.request.urlopen(req, timeout=120).read().decode())
+                      r.pop("registrationkey", None)
+                      open("out/%s_%d_%d.json" % (os.environ["TAG_"], y0, y1), "w").write(json.dumps(r))
+                      log.write("%d-%d status=%s messages=%s\n" % (y0, y1, r.get("status"), r.get("message"))); log.flush()
+                      for s in r.get("Results", {}).get("series", []):
+                          for d in s["data"]:
+                              fn = "; ".join(sorted(set(n.get("text", "") for n in d.get("footnotes", []) if n and n.get("text"))))
+                              summary.write("%s\t%s\t%s\t%s\t%s\n" % (s["seriesID"], d["year"], d["period"], d["value"], fn))
+                      break
+                  except Exception as e:
+                      log.write("attempt %d %d-%d %r\n" % (a, y0, y1, e)); log.flush()
+                      time.sleep(60 * (a + 1))
+              time.sleep(10)
+          log.close(); summary.close()
+          PY
+          python3 q.py
+      - name: Name the artifact
+        if: always()
+        run: echo "ART=${TAG_}" >> $GITHUB_ENV
+        env:
+          TAG_: ${{ matrix.tag }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bls-gaps1-${{ env.ART }}
+          path: out/
 
