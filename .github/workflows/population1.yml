@@ -1,1 +1,53 @@
+name: population1
+'on': workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: US population and per-person spending (BEA NIPA table 7.1, annual and quarterly) and Census Bureau national population estimates files
+        continue-on-error: true
+        env:
+          BEA_KEY: ${{ secrets.BEA_API_KEY }}
+        run: |
+          mkdir -p out
+          cat > q.py <<'PY'
+          import os, time, urllib.request, urllib.parse
+          key = os.environ.get("BEA_KEY", "")
+          log = open("out/log.txt", "w")
+          H = {"User-Agent": "Mozilla/5.0 (kaim-research data pull)"}
+          def get(url, name, scrub=False):
+              for a in range(4):
+                  try:
+                      r = urllib.request.urlopen(urllib.request.Request(url, headers=H), timeout=180).read()
+                      if scrub and key:
+                          r = r.replace(key.encode(), b"KEY")
+                      open("out/" + name, "wb").write(r)
+                      log.write("%s ok %d bytes\n" % (name, len(r))); log.flush(); return
+                  except Exception as e:
+                      log.write("%s attempt %d %r\n" % (name, a, str(e)[:120])); log.flush(); time.sleep(20 * (a + 1))
+              log.write("%s FAILED\n" % name); log.flush()
+          if key:
+              for f in ("A", "Q"):
+                  u = "https://apps.bea.gov/api/data/?" + urllib.parse.urlencode({"UserID": key, "method": "GetData", "datasetname": "NIPA", "TableName": "T70100", "Frequency": f, "Year": "ALL", "ResultFormat": "JSON"})
+                  get(u, "bea_T70100_%s.json" % f, True); time.sleep(5)
+              u = "https://apps.bea.gov/api/data/?" + urllib.parse.urlencode({"UserID": key, "method": "GetParameterValues", "datasetname": "NIPA", "ParameterName": "TableName", "ResultFormat": "JSON"})
+              get(u, "bea_nipa_tablelist.json", True)
+          else:
+              log.write("BEA_API_KEY secret is empty, BEA files skipped\n")
+          base = "https://www2.census.gov/programs-surveys/popest/datasets/"
+          for p, n in [("2020-2025/national/totals/nst-est2025-alldata.csv", "pep_nst-est2025-alldata.csv"),
+                       ("2020-2024/national/totals/nst-est2024-alldata.csv", "pep_nst-est2024-alldata.csv"),
+                       ("2010-2019/national/totals/nst-est2019-alldata.csv", "pep_nst-est2019-alldata.csv"),
+                       ("2000-2009/national/totals/nst-est2009-alldata.csv", "pep_nst-est2009-alldata.csv")]:
+              get(base + p, n); time.sleep(3)
+          log.close()
+          PY
+          python3 q.py
+          grep -l "$BEA_KEY" out/* 2>/dev/null && [ -n "$BEA_KEY" ] && echo "KEY FOUND IN OUTPUT, removing" && rm -f out/bea_* || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: population1
+          path: out/
 
