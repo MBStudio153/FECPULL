@@ -1,1 +1,55 @@
+name: whitehouse-releases9-trumplistings
+'on':
+  workflow_dispatch:
+    inputs:
+      section:
+        description: 'briefings-statements or presidential-actions'
+        required: true
+        default: 'briefings-statements'
+      start:
+        description: 'First listing page number'
+        required: true
+        default: '1'
+      end:
+        description: 'Last listing page number (briefings-statements has 670 pages; use 1-230, 231-460, 461-670)'
+        required: true
+        default: '230'
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Trump White House archive listing pages (title, date, link), saved as raw HTML, 10 second delay as the site's robots file asks
+        continue-on-error: true
+        env:
+          SECTION_: ${{ github.event.inputs.section }}
+          START_: ${{ github.event.inputs.start }}
+          END_: ${{ github.event.inputs.end }}
+        run: |
+          mkdir -p out
+          cat > q.py <<'PY'
+          import os, time, urllib.request
+          sec = os.environ["SECTION_"]; a0 = int(os.environ["START_"]); a1 = int(os.environ["END_"])
+          log = open("out/log.txt", "w")
+          H = {"User-Agent": "Mozilla/5.0 (kaim-research)"}
+          for p in range(a0, a1 + 1):
+              u = "https://trumpwhitehouse.archives.gov/%s/" % sec + ("" if p == 1 else "page/%d/" % p)
+              ok = False
+              for a in range(4):
+                  try:
+                      r = urllib.request.urlopen(urllib.request.Request(u, headers=H), timeout=120).read()
+                      open("out/%s_%04d.html" % (sec, p), "wb").write(r); ok = True; break
+                  except Exception as e:
+                      log.write("page %d attempt %d %r\n" % (p, a, str(e)[:100])); log.flush(); time.sleep(30 * (a + 1))
+                      if "404" in str(e): break
+              log.write("page %d %s\n" % (p, "ok" if ok else "FAILED")); log.flush()
+              time.sleep(10)
+          log.close()
+          PY
+          python3 q.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: whitehouse-releases9-trumplistings-${{ github.event.inputs.section }}-${{ github.event.inputs.start }}
+          path: out/
 
