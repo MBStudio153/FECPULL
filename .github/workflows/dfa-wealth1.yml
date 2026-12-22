@@ -1,1 +1,53 @@
+name: dfa-wealth1
+'on': workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Federal Reserve Distributional Financial Accounts (household wealth by wealth percentile group), full CSV zip found from the Board's DFA page
+        continue-on-error: true
+        run: |
+          mkdir -p out
+          cat > q.py <<'PY'
+          import re, time, zipfile, io, urllib.request, urllib.parse
+          log = open("out/log.txt", "w")
+          UA = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 kaim-research/1.0"}
+          def get(url, binary=False):
+              last = ""
+              for a in range(4):
+                  try:
+                      raw = urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=120).read()
+                      return raw if binary else raw.decode("utf-8", "replace")
+                  except Exception as e:
+                      last = repr(e)[:200]; log.write("attempt %d %s %s\n" % (a, url, last)); log.flush()
+                      if "404" in last or "403" in last: return None
+                      time.sleep(15 * (a + 1))
+              return None
+          base = "https://www.federalreserve.gov/releases/z1/dataviz/dfa/"
+          page = get(base)
+          if page is None: log.write("DFA page MISSING\n")
+          else:
+              open("out/dfa_page.html", "w").write(page); log.write("DFA page ok %d chars\n" % len(page))
+              links = sorted(set(re.findall(r'href="([^"]+)"', page)))
+              keep = [l for l in links if re.search(r"\.zip|\.csv|download", l, re.I)]
+              log.write("download-like links: %s\n" % keep)
+              for l in keep:
+                  if not re.search(r"\.zip|\.csv", l, re.I): continue
+                  u = urllib.parse.urljoin(base, l)
+                  raw = get(u, True)
+                  if raw is None: log.write("MISSING %s\n" % u); continue
+                  name = "out/" + u.rsplit("/", 1)[-1]
+                  open(name, "wb").write(raw); log.write("saved %s %d bytes\n" % (u, len(raw)))
+                  if name.endswith(".zip"):
+                      try:
+                          z = zipfile.ZipFile(io.BytesIO(raw)); log.write("zip members: %s\n" % z.namelist())
+                      except Exception as e: log.write("not a zip: %s\n" % e)
+          log.close()
+          PY
+          python3 q.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dfa_wealth
+          path: out/
 
