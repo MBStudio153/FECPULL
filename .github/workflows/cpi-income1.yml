@@ -1,1 +1,60 @@
+name: cpi-income1
+'on':
+  workflow_dispatch:
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: BLS research CPI by income quintile (R-CPI-I, R-C-CPI-I, relative importance), direct file downloads with several header sets
+        continue-on-error: true
+        run: |
+          mkdir -p out
+          cat > q.py <<'PY'
+          import time, urllib.request, urllib.error
+          log = open("out/log.txt", "w")
+          FILES = [("r-cpi-i-data.xlsx", "https://www.bls.gov/cpi/research-series/r-cpi-i-data.xlsx"),
+                   ("r-c-cpi-i-data.xlsx", "https://www.bls.gov/cpi/research-series/r-c-cpi-i-data.xlsx"),
+                   ("r-cpi-i-ri.xlsx", "https://www.bls.gov/cpi/research-series/r-cpi-i-ri.xlsx"),
+                   ("r-cpi-i_page.html", "https://www.bls.gov/cpi/research-series/r-cpi-i.htm"),
+                   ("research_home_page.html", "https://www.bls.gov/cpi/research-series/home.htm")]
+          REF = "https://www.bls.gov/cpi/research-series/r-cpi-i.htm"
+          SETS = [
+              {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36", "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,*/*;q=0.8", "Accept-Language": "en-US,en;q=0.9", "Referer": REF},
+              {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15", "Accept": "*/*", "Referer": REF},
+              {"User-Agent": "kaim-research data pull (info@example.com)", "Accept": "*/*"},
+              {"User-Agent": "curl/8.5.0", "Accept": "*/*"},
+          ]
+          for name, url in FILES:
+              got = False
+              for si, h in enumerate(SETS):
+                  try:
+                      r = urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=120).read()
+                      open("out/" + name, "wb").write(r); log.write("%s ok headerset %d %d bytes\n" % (name, si, len(r))); log.flush(); got = True; break
+                  except urllib.error.HTTPError as e:
+                      log.write("%s headerset %d HTTP %s\n" % (name, si, e.code)); log.flush()
+                  except Exception as e:
+                      log.write("%s headerset %d %r\n" % (name, si, str(e)[:100])); log.flush()
+                  time.sleep(10)
+              if not got: log.write("%s FAILED all header sets\n" % name); log.flush()
+              time.sleep(15)
+          log.close()
+          PY
+          python3 q.py
+      - name: Fallback with curl if python was refused
+        if: always()
+        continue-on-error: true
+        run: |
+          for f in r-cpi-i-data r-c-cpi-i-data r-cpi-i-ri; do
+            if [ ! -s out/$f.xlsx ]; then
+              code=$(curl -sL -A "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36" -e "https://www.bls.gov/cpi/research-series/r-cpi-i.htm" -H "Accept-Language: en-US,en;q=0.9" -o out/$f.xlsx -w "%{http_code}" "https://www.bls.gov/cpi/research-series/$f.xlsx")
+              echo "$f curl http=$code size=$(stat -c %s out/$f.xlsx)" >> out/log.txt
+              [ "$code" = "200" ] || rm -f out/$f.xlsx
+            fi
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cpi-income1
+          path: out/
 
