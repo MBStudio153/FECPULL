@@ -1,1 +1,49 @@
+name: cpia1
+'on': workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: World Bank CPIA ratings (every IQ.CPA indicator in World Development Indicators, all countries, 1990 to latest), country list with income and lending groups, and the CPIA database license text
+        continue-on-error: true
+        run: |
+          mkdir -p out
+          cat > q.py <<'PY'
+          import json, re, time, urllib.request, urllib.error
+          log = open("out/log.txt", "w")
+          H = {"User-Agent": "Mozilla/5.0 (kaim-research data pull)"}
+          def get(url, name, tries=5):
+              for a in range(tries):
+                  try:
+                      r = urllib.request.urlopen(urllib.request.Request(url, headers=H), timeout=180).read()
+                      open("out/" + name, "wb").write(r); log.write("%s ok %d bytes\n" % (name, len(r))); log.flush(); return r
+                  except Exception as e:
+                      log.write("%s attempt %d %r\n" % (name, a, str(e)[:100])); log.flush(); time.sleep(15 * (a + 1))
+              log.write("%s FAILED\n" % name); log.flush(); return None
+          r = get("https://api.worldbank.org/v2/source/2/indicator?format=json&per_page=5000", "wdi_indicator_list.json")
+          ids = []
+          if r:
+              js = json.loads(r)
+              for it in js[1]:
+                  if it["id"].startswith("IQ.CPA."): ids.append((it["id"], it.get("name", "")))
+          log.write("CPIA indicators found: %d\n" % len(ids)); log.flush()
+          open("out/cpia_indicator_names.tsv", "w").write("\n".join("%s\t%s" % x for x in ids))
+          if not ids:
+              ids = [(i, "") for i in ["IQ.CPA.DEBT.XQ", "IQ.CPA.FISP.XQ", "IQ.CPA.FINS.XQ", "IQ.CPA.MACR.XQ", "IQ.CPA.ECON.XQ", "IQ.CPA.ENVR.XQ", "IQ.CPA.BREG.XQ", "IQ.CPA.IRAI.XQ"]]
+          for i, n in ids:
+              get("https://api.worldbank.org/v2/country/all/indicator/%s?format=json&per_page=20000&date=1990:2026&source=2" % i, "cpia_%s.json" % i)
+              time.sleep(3)
+          get("https://api.worldbank.org/v2/country?format=json&per_page=500", "countries.json")
+          get("https://api.worldbank.org/v2/indicator/IQ.CPA.DEBT.XQ?format=json&source=2", "meta_IQ.CPA.DEBT.XQ.json")
+          for u, n in [("https://data.worldbank.org/indicator/IQ.CPA.DEBT.XQ", "page_debt_indicator.html"), ("https://www.worldbank.org/en/programs/debt-toolkit/dsa", "page_dsa.html"), ("https://www.worldbank.org/en/about/legal/terms-of-use-for-datasets", "page_terms_datasets.html")]:
+              get(u, n, 2); time.sleep(3)
+          log.close()
+          PY
+          python3 q.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cpia1
+          path: out/
 
