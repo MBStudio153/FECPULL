@@ -1,1 +1,69 @@
+name: ce-probe1
+'on': workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: BLS Consumer Expenditure Surveys public-use microdata probe (documentation pages, data dictionary, file lists and column headers for two years, 300 sample rows, no full data saved)
+        continue-on-error: true
+        run: |
+          mkdir -p out
+          cat > q.py <<'PY'
+          import re, io, time, zipfile, urllib.request, urllib.error
+          log = open("out/log.txt", "w")
+          HDRS = [
+              {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36", "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8", "Accept-Language": "en-US,en;q=0.9", "Referer": "https://www.bls.gov/cex/pumd_data.htm"},
+              {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15", "Accept": "*/*"},
+          ]
+          def get(url, tries=2):
+              for h in HDRS:
+                  for a in range(tries):
+                      try:
+                          return urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=300).read()
+                      except urllib.error.HTTPError as e:
+                          log.write("%s HTTP %s\n" % (url, e.code)); log.flush()
+                      except Exception as e:
+                          log.write("%s %r\n" % (url, str(e)[:100])); log.flush()
+                      time.sleep(8)
+              return None
+          PAGES = ["https://www.bls.gov/cex/pumd_data.htm", "https://www.bls.gov/cex/pumd-doc.htm", "https://www.bls.gov/cex/pumd.htm", "https://www.bls.gov/cex/pumd_novel.htm"]
+          links = set()
+          for p in PAGES:
+              b = get(p)
+              if b is None: log.write("%s FAILED\n" % p); continue
+              t = b.decode("utf-8", "replace"); open("out/page_" + re.sub("[^a-z0-9]+", "_", p.lower()) + ".html", "w").write(t)
+              log.write("%s ok %d chars\n" % (p, len(t)))
+              for l in re.findall(r'href="([^"]+)"', t):
+                  if re.search(r"dictionary|diction|codebook|readme|stub|ucc|crosswalk|interview.*(xlsx|pdf)|csv/intrvw", l, re.I): links.add(l if l.startswith("http") else "https://www.bls.gov" + (l if l.startswith("/") else "/cex/" + l))
+              time.sleep(10)
+          open("out/doc_links.txt", "w").write("\n".join(sorted(links)))
+          n = 0
+          for u in sorted(links):
+              if re.search(r"csv/intrvw|csv/diary", u): continue
+              if not re.search(r"\.(xlsx|xls|pdf|txt|csv|zip)$", u, re.I): continue
+              b = get(u, 1)
+              if b and len(b) < 25000000:
+                  open("out/doc_%02d_%s" % (n, u.rsplit("/", 1)[-1]), "wb").write(b); log.write("saved %s %d bytes\n" % (u, len(b))); n += 1
+              time.sleep(8)
+          for yy in ("25", "24", "19"):
+              u = "https://www.bls.gov/cex/pumd/data/csv/intrvw%s.zip" % yy
+              b = get(u, 2)
+              if b is None: log.write("%s FAILED\n" % u); continue
+              log.write("%s ok %d bytes\n" % (u, len(b)))
+              z = zipfile.ZipFile(io.BytesIO(b)); names = z.namelist()
+              open("out/zip_listing_%s.txt" % yy, "w").write("\n".join("%s\t%d" % (i.filename, i.file_size) for i in z.infolist()))
+              for nm in names:
+                  if nm.lower().endswith(".csv") and re.search(r"fmli|mtbi|itbi|memi|expn|ntaxi", nm, re.I):
+                      with z.open(nm) as f: head = [next(f, b"") for _ in range(301)]
+                      open("out/sample_%s_%s" % (yy, nm.rsplit("/", 1)[-1]), "wb").write(b"".join(head))
+              time.sleep(10)
+          log.close()
+          PY
+          python3 q.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ce-probe1
+          path: out/
 
