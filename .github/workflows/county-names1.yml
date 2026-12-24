@@ -1,1 +1,37 @@
 
+name: county-names1
+'on': workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Census Bureau county and state names with FIPS codes, from the 2020 Census redistricting data API and the national county reference file
+        continue-on-error: true
+        run: |
+          mkdir -p out
+          cat > q.py <<'PY'
+          import time, urllib.request, urllib.error
+          log = open("out/log.txt", "w")
+          H = {"User-Agent": "Mozilla/5.0 (kaim-research data pull)"}
+          def get(url, name, tries=4):
+              for a in range(tries):
+                  try:
+                      r = urllib.request.urlopen(urllib.request.Request(url, headers=H), timeout=120).read()
+                      open("out/" + name, "wb").write(r); log.write("%s ok %d bytes\n" % (name, len(r))); log.flush(); return True
+                  except Exception as e:
+                      log.write("%s attempt %d %r\n" % (name, a, str(e)[:100])); log.flush(); time.sleep(10 * (a + 1))
+              log.write("%s FAILED\n" % name); log.flush(); return False
+          get("https://api.census.gov/data/2020/dec/pl?get=NAME&for=county:*", "counties_2020_pl.json")
+          get("https://api.census.gov/data/2020/dec/pl?get=NAME&for=state:*", "states_2020_pl.json")
+          get("https://www2.census.gov/geo/docs/reference/codes2020/national_county2020.txt", "national_county2020.txt")
+          get("https://www2.census.gov/geo/docs/reference/codes2020/national_state2020.txt", "national_state2020.txt")
+          get("https://www2.census.gov/geo/docs/reference/codes/files/national_county.txt", "national_county_2010s.txt")
+          log.close()
+          PY
+          python3 q.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: county-names1
+          path: out/
