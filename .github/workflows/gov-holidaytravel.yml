@@ -1,1 +1,35 @@
+name: gov-holidaytravel1
+'on': workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: TSA daily passenger volumes pages and OPM federal holiday pages (raw HTML, no parsing)
+        continue-on-error: true
+        run: |
+          mkdir -p out
+          cat > q.py <<'PY'
+          import time, urllib.request
+          log = open("out/log.txt", "w")
+          pages = [("tsa_main", "https://www.tsa.gov/travel/passenger-volumes")]
+          pages += [("tsa_%d" % y, "https://www.tsa.gov/travel/passenger-volumes/%d" % y) for y in range(2019, 2027)]
+          pages += [("opm_federal_holidays", "https://www.opm.gov/policy-data-oversight/pay-leave/federal-holidays/")]
+          for name, u in pages:
+              for a in range(3):
+                  try:
+                      r = urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0 (kaim-research)"}), timeout=120).read()
+                      open("out/%s.html" % name, "wb").write(r)
+                      log.write("%s ok %d bytes\n" % (name, len(r))); break
+                  except Exception as e:
+                      log.write("%s attempt %d %r\n" % (name, a, str(e)[:150])); time.sleep(20)
+              log.flush(); time.sleep(5)
+          log.close()
+          PY
+          python3 q.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gov-holidaytravel1
+          path: out/
 
