@@ -1,1 +1,34 @@
+name: hmda-pull3
+'on': workflow_dispatch
+jobs:
+  pull:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        year:
+        - 2018
+        - 2019
+        - 2020
+        - 2021
+        - 2022
+        - 2023
+        - 2024
+        - 2025
+        half:
+        - a
+        - b
+    steps:
+    - name: Install pandas and numpy
+      run: pip install pandas numpy
+    - name: 'CFPB HMDA Data Browser home purchase loans (originated, first and subordinate lien), one year and half the states per job: five lowest and five highest property value records per county with unit count, business flag, occupancy, construction method, lien and income; and a one-to-four unit, not business-purpose population summarized by state (percentiles, histogram, buyer income against area median)'
+      continue-on-error: true
+      run: "mkdir -p out tmp\ncat > q.py <<'PY'\nimport sys, time, os, urllib.request, urllib.error\nlog = open(\"out/log.txt\", \"w\")\nimport numpy as np, pandas as pd\nyear, half = int(sys.argv[1]), sys.argv[2]\nST = \"AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA PR RI SC SD TN TX UT VT VA WA WV WI WY\".split()\nstates = ST[:27] if half == \"a\" else ST[27:]\nH = {\"User-Agent\": \"Mozilla/5.0 (kaim-research data pull)\", \"Accept\": \"*/*\"}\nUSE = [\"activity_year\", \"state_code\", \"county_code\", \"census_tract\", \"loan_amount\", \"property_value\", \"occupancy_type\", \"business_or_commercial_purpose\", \"income\", \"total_units\", \"construction_method\", \"lien_status\", \"ffiec_msa_md_median_family_income\", \"tract_owner_occupied_units\"]\ndef fetch(st):\n    u = \"https://ffiec.cfpb.gov/v2/data-browser-api/view/csv?states=%s&years=%d&actions_taken=1&loan_purposes=1\" % (st, year)\n    for a in range(5):\n        try:\n            r = urllib.request.urlopen(urllib.request.Request(u, headers=H), timeout=900)\n            with open(\"tmp/s.csv\", \"wb\") as f:\n                while True:\n                    c = r.read(1 << 20)\n                    if not c: break\n                    f.write(c)\n            return True\n        except urllib.error.HTTPError as e:\n            log.write(\"%s %s HTTP %s attempt %d\\n\" % (st, year, e.code, a)); log.flush()\n            if e.code in (400, 404): return False\n        except Exception as e:\n            log.write(\"%s %s %r attempt %d\\n\" % (st, year, str(e)[:100], a)); log.flush()\n        time.sleep(30 * (a + 1))\n    return False\nPCT = [1, 5, 10, 25, 50, 75, 90, 95, 99]\nrecs, sub_sum, sub_hist = [], [], []\nREC = [\"year\", \"state\", \"county_code\", \"census_tract\", \"kind\", \"property_value\", \"loan_amount\", \"total_units\", \"business_or_commercial_purpose\", \"occupancy_type\", \"construction_method\", \"lien_status\", \"income\"]\nfor st in states:\n    if not fetch(st):\n        log.write(\"%s %s NO DATA\\n\" % (st, year)); log.flush(); continue\n    d = pd.read_csv(\"tmp/s.csv\", dtype=str, usecols=lambda c: c in USE, low_memory=False)\n    n0 = len(d)\n    for c in [\"loan_amount\", \"property_value\", \"income\", \"ffiec_msa_md_median_family_income\", \"tract_owner_occupied_units\"]:\n        d[c] = pd.to_numeric(d[c], errors=\"coerce\")\n    d[\"rel\"] = d[\"income\"] * 1000.0 / d[\"ffiec_msa_md_median_family_income\"]\n    d[\"state\"] = st\n    d[\"county_code\"] = d[\"county_code\"].fillna(\"NA\")\n    # five lowest and five highest property value records in each county, with unit count and business flag\n    p = d[d[\"property_value\"].notna()].sort_values([\"county_code\", \"property_value\"], kind=\"mergesort\")\n    lo = p.groupby(\"county_code\").head(5).copy(); lo[\"kind\"] = \"low\"\n    hi = p.groupby(\"county_code\").tail(5).copy(); hi[\"kind\"] = \"high\"\n    r = pd.concat([lo, hi]); r[\"year\"] = year\n    recs.append(r[REC])\n    # one-to-four unit, not business-purpose population, by state\n    sb = d[d[\"total_units\"].isin([\"1\", \"2\", \"3\", \"4\"]) & (d[\"business_or_commercial_purpose\"] != \"1\")]\n    pv = sb[\"property_value\"].dropna().to_numpy(float); rel = sb[\"rel\"].dropna().to_numpy(float)\n    row = {\"year\": year, \"state\": st, \"n_loans_all\": n0, \"n_loans_1to4_nonbusiness\": len(sb), \"n_pv\": len(pv), \"n_income_missing\": int(sb[\"income\"].isna().sum()),\n           \"occ_investment\": int((sb[\"occupancy_type\"] == \"3\").sum()), \"pv_min\": float(pv.min()) if len(pv) else None, \"pv_max\": float(pv.max()) if len(pv) else None, \"pv_mean\": float(pv.mean()) if len(pv) else None,\n           \"n_rel_income\": len(rel), \"rel_lt50\": int((rel < 0.5).sum()), \"rel_50_80\": int(((rel >= 0.5) & (rel < 0.8)).sum()), \"rel_80_120\": int(((rel >= 0.8) & (rel < 1.2)).sum()), \"rel_ge120\": int((rel >= 1.2).sum())}\n    for q, v in zip(PCT, np.percentile(pv, PCT) if len(pv) else [None] * len(PCT)): row[\"pv_p%02d\" % q] = None if v is None else float(v)\n    sub_sum.append(row)\n    pvv = sb[sb[\"property_value\"].notna()]\n    band = (np.floor(pvv[\"property_value\"].to_numpy(float) / 10000.0) * 10000).astype(np.int64)\n    inv = pvv[\"occupancy_type\"].to_numpy() == \"3\"\n    hb = pd.DataFrame({\"band\": band, \"inv\": inv}).groupby(\"band\")[\"inv\"].agg([\"size\", \"sum\"]).reset_index()\n    for _, x in hb.iterrows(): sub_hist.append({\"year\": year, \"state\": st, \"band_low\": int(x[\"band\"]), \"n\": int(x[\"size\"]), \"n_investment\": int(x[\"sum\"])})\n    log.write(\"%s %s rows %d ok (1-4 unit non-business %d)\\n\" % (st, year, n0, len(sb))); log.flush()\n    os.remove(\"tmp/s.csv\"); time.sleep(5)\ntag = \"%d_%s\" % (year, half)\npd.concat(recs).to_csv(\"out/hmda_extreme_records_%s.csv.gz\" % tag, index=False, compression=\"gzip\")\npd.DataFrame(sub_sum).to_csv(\"out/hmda_1to4_nonbusiness_state_%s.csv\" % tag, index=False)\npd.DataFrame(sub_hist).to_csv(\"out/hmda_1to4_nonbusiness_hist10k_%s.csv\" % tag, index=False)\nlog.close()\nPY\npython3 q.py \"${{ matrix.year }}\" \"${{ matrix.half }}\"\n"
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: hmda-pull3-${{ matrix.year }}-${{ matrix.half }}
+        path: out/
 
