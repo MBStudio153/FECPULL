@@ -1,1 +1,56 @@
+name: whitehouse-releases3-dates
+'on':
+  workflow_dispatch:
+    inputs:
+      year:
+        description: 'Year of White House pages to date, 2025 or 2026 (run each year separately)'
+        required: true
+        default: '2025'
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - name: Read each page's own published date (sitemaps, then one request per page)
+        continue-on-error: true
+        env:
+          YEAR_: ${{ github.event.inputs.year }}
+        run: |
+          mkdir -p out
+          cat > q.py <<'PY'
+          import os, re, time, json, urllib.request
+          yr = os.environ["YEAR_"]
+          log = open("out/log.txt", "w")
+          H = {"User-Agent": "Mozilla/5.0 (kaim-research; contact via kaimresearch.com)"}
+          def get(u):
+              for a in range(3):
+                  try:
+                      return urllib.request.urlopen(urllib.request.Request(u, headers=H), timeout=60).read().decode("utf-8", "replace")
+                  except Exception as e:
+                      err = repr(e)[:100]; time.sleep(10 * (a + 1))
+              log.write("FAIL %s %s\n" % (u, err)); log.flush(); return None
+          urls = []
+          for n in ("post-sitemap.xml", "post-sitemap2.xml", "post-sitemap3.xml", "post-sitemap4.xml"):
+              t = get("https://www.whitehouse.gov/" + n)
+              if t:
+                  urls += [u for u in re.findall(r"<loc>([^<]+)</loc>", t) if re.match(r"https://www.whitehouse.gov/[a-z\-]+/%s/\d\d/" % yr, u)]
+          urls = sorted(set(urls)); log.write("urls %d\n" % len(urls)); log.flush()
+          out = open("out/dates_%s.jsonl" % yr, "w")
+          for i, u in enumerate(urls):
+              t = get(u)
+              if t is None: continue
+              m = re.search(r'property="article:published_time"\s+content="([^"]+)"', t) or re.search(r'content="([^"]+)"\s+property="article:published_time"', t)
+              d = re.search(r'<time[^>]*datetime="([^"]+)"', t)
+              ti = re.search(r"<title>([^<]*)</title>", t)
+              out.write(json.dumps({"url": u, "published_meta": m.group(1) if m else None, "time_tag": d.group(1) if d else None, "title": ti.group(1).strip() if ti else None}) + "\n")
+              if i % 100 == 0: out.flush(); log.write("%d/%d\n" % (i, len(urls))); log.flush()
+              time.sleep(1.5)
+          out.close(); log.close()
+          PY
+          python3 q.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: whitehouse-releases3-dates-${{ github.event.inputs.year }}
+          path: out/
 
