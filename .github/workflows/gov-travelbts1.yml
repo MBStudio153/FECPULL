@@ -1,1 +1,54 @@
+name: gov-travelbts1
+'on': workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: BTS T-100 segment summary monthly (data.transportation.gov, view jqx4-4iha), columns, license, row count and full paged pull
+        continue-on-error: true
+        run: |
+          mkdir -p out
+          cat > q.py <<'PY'
+          import gzip, json, time, urllib.request, urllib.parse
+          log = open("out/log.txt", "w")
+          H = {"User-Agent": "Mozilla/5.0 (kaim-research data pull)", "Accept": "application/json"}
+          B = "https://data.transportation.gov"
+          def get(url, tries=4):
+              for a in range(tries):
+                  try:
+                      return urllib.request.urlopen(urllib.request.Request(url, headers=H), timeout=180).read()
+                  except Exception as e:
+                      log.write("attempt %d %s %r\n" % (a, url[:110], str(e)[:120])); log.flush(); time.sleep(15 * (a + 1))
+              return None
+          for name, u in (("view_metadata.json", B + "/api/views/jqx4-4iha.json"), ("columns.json", B + "/api/views/jqx4-4iha/columns.json"),
+                          ("count.json", B + "/resource/jqx4-4iha.json?" + urllib.parse.urlencode({"$select": "count(*)"})),
+                          ("sample.json", B + "/resource/jqx4-4iha.json?$limit=20")):
+              r = get(u)
+              if r is not None:
+                  open("out/" + name, "wb").write(r); log.write("%s ok %d bytes\n" % (name, len(r)))
+              else:
+                  log.write("%s FAILED\n" % name)
+              log.flush()
+          rows = 0
+          with gzip.open("out/t100_segment_summary_monthly.jsonl.gz", "wt") as f:
+              off = 0
+              while True:
+                  u = B + "/resource/jqx4-4iha.json?" + urllib.parse.urlencode({"$limit": 50000, "$offset": off, "$order": ":id"})
+                  r = get(u)
+                  if r is None:
+                      log.write("page at offset %d FAILED\n" % off); break
+                  d = json.loads(r)
+                  for x in d: f.write(json.dumps(x, separators=(",", ":")) + "\n")
+                  rows += len(d); log.write("offset %d got %d (total %d)\n" % (off, len(d), rows)); log.flush()
+                  if len(d) < 50000: break
+                  off += 50000
+          log.write("done rows=%d\n" % rows); log.close()
+          PY
+          python3 q.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gov-travelbts1
+          path: out/
 
