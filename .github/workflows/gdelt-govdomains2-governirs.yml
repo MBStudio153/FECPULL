@@ -1,1 +1,66 @@
+name: gdelt-govdomains2-governors
+'on': workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        include: [{"y": "2017", "g": "g1", "h": "americansamoa.gov,azgovernor.gov,colorado.gov,evers.wi.gov,flgov.com,fortaleza.pr.gov,fsmgov.org,gov.alaska.gov,gov.ca.gov,gov.georgia.gov,gov.idaho.gov,gov.illinois.gov,gov.louisiana.gov,gov.nv.gov,gov.texas.gov,governor.arkansas.gov,governor.cnmi.gov,governor.guam.gov"}, {"y": "2017", "g": "g2", "h": "governor.iowa.gov,governor.ks.gov,governor.ky.gov,governor.maryland.gov,governor.mo.gov,governor.mt.gov,governor.nc.gov,governor.nd.gov,governor.nebraska.gov,governor.nh.gov,governor.ny.gov,governor.ohio.gov,governor.ri.gov,governor.sc.gov,governor.sd.gov,governor.state.nm.us,governor.utah.gov,governor.vermont.gov"}, {"y": "2017", "g": "g3", "h": "governor.virginia.gov,governor.wa.gov,governor.wv.gov,governor.wyo.gov,governorreeves.ms.gov,in.gov,maine.gov,mass.gov,mayor.dc.gov,michigan.gov,mn.gov,nj.gov,oklahoma.gov,oregon.gov,pa.gov,portal.ct.gov,tn.gov,vi.gov"}, {"y": "2018", "g": "g1", "h": "americansamoa.gov,evers.wi.gov,flgov.com,fortaleza.pr.gov,fsmgov.org,gov.alaska.gov,gov.ca.gov,gov.georgia.gov,gov.idaho.gov,gov.illinois.gov,gov.louisiana.gov,gov.nv.gov,gov.texas.gov,governor.arkansas.gov,governor.cnmi.gov,governor.guam.gov,governor.iowa.gov,governor.ks.gov"}, {"y": "2018", "g": "g2", "h": "governor.ky.gov,governor.maryland.gov,governor.mo.gov,governor.mt.gov,governor.nc.gov,governor.nd.gov,governor.nebraska.gov,governor.nh.gov,governor.ny.gov,governor.ohio.gov,governor.ri.gov,governor.sc.gov,governor.sd.gov,governor.state.nm.us,governor.utah.gov,governor.vermont.gov,governor.virginia.gov,governor.wa.gov"}, {"y": "2018", "g": "g3", "h": "governor.wv.gov,governor.wyo.gov,governorreeves.ms.gov,in.gov,maine.gov,mass.gov,mayor.dc.gov,michigan.gov,mn.gov,nj.gov,oklahoma.gov,oregon.gov,pa.gov,portal.ct.gov,tn.gov,vi.gov"}, {"y": "2019", "g": "g1", "h": "americansamoa.gov,azgovernor.gov,evers.wi.gov,flgov.com,fortaleza.pr.gov,fsmgov.org,gov.alaska.gov,gov.ca.gov,gov.georgia.gov,gov.idaho.gov,gov.illinois.gov,gov.louisiana.gov,gov.nv.gov,gov.texas.gov,governor.alabama.gov,governor.arkansas.gov,governor.cnmi.gov,governor.delaware.gov,governor.guam.gov"}, {"y": "2019", "g": "g2", "h": "governor.hawaii.gov,governor.iowa.gov,governor.ks.gov,governor.ky.gov,governor.maryland.gov,governor.mo.gov,governor.mt.gov,governor.nc.gov,governor.nd.gov,governor.nebraska.gov,governor.nh.gov,governor.ny.gov,governor.ohio.gov,governor.ri.gov,governor.sc.gov,governor.sd.gov,governor.state.nm.us,governor.utah.gov,governor.vermont.gov"}, {"y": "2019", "g": "g3", "h": "governor.virginia.gov,governor.wa.gov,governor.wv.gov,governor.wyo.gov,governorreeves.ms.gov,in.gov,maine.gov,mass.gov,mayor.dc.gov,michigan.gov,mn.gov,nj.gov,oklahoma.gov,oregon.gov,pa.gov,portal.ct.gov,tn.gov,vi.gov"}, {"y": "2020", "g": "g1", "h": "americansamoa.gov,azgovernor.gov,evers.wi.gov,flgov.com,fortaleza.pr.gov,fsmgov.org,gov.alaska.gov,gov.ca.gov,gov.georgia.gov,gov.idaho.gov,gov.illinois.gov,gov.louisiana.gov,gov.nv.gov,gov.texas.gov,governor.alabama.gov,governor.arkansas.gov,governor.cnmi.gov,governor.guam.gov"}, {"y": "2020", "g": "g2", "h": "governor.iowa.gov,governor.ks.gov,governor.ky.gov,governor.maryland.gov,governor.mo.gov,governor.mt.gov,governor.nc.gov,governor.nd.gov,governor.nebraska.gov,governor.nh.gov,governor.ny.gov,governor.ohio.gov,governor.ri.gov,governor.sc.gov,governor.sd.gov,governor.state.nm.us,governor.utah.gov,governor.vermont.gov"}, {"y": "2020", "g": "g3", "h": "governor.virginia.gov,governor.wa.gov,governor.wv.gov,governor.wyo.gov,governorreeves.ms.gov,in.gov,mass.gov,mayor.dc.gov,michigan.gov,mn.gov,nj.gov,oklahoma.gov,oregon.gov,pa.gov,portal.ct.gov,tn.gov,vi.gov"}, {"y": "2021", "g": "g1", "h": "americansamoa.gov,azgovernor.gov,evers.wi.gov,flgov.com,fortaleza.pr.gov,fsmgov.org,gov.alaska.gov,gov.ca.gov,gov.georgia.gov,gov.idaho.gov,gov.illinois.gov,gov.louisiana.gov,gov.nv.gov,gov.texas.gov,governor.cnmi.gov,governor.guam.gov,governor.iowa.gov,governor.ks.gov"}, {"y": "2021", "g": "g2", "h": "governor.ky.gov,governor.maryland.gov,governor.mo.gov,governor.mt.gov,governor.nc.gov,governor.nd.gov,governor.nebraska.gov,governor.nh.gov,governor.ny.gov,governor.ohio.gov,governor.ri.gov,governor.sc.gov,governor.sd.gov,governor.state.nm.us,governor.utah.gov,governor.vermont.gov,governor.virginia.gov,governor.wa.gov"}, {"y": "2021", "g": "g3", "h": "governor.wv.gov,governor.wyo.gov,governorreeves.ms.gov,in.gov,maine.gov,mass.gov,mayor.dc.gov,michigan.gov,mn.gov,nj.gov,oklahoma.gov,oregon.gov,pa.gov,portal.ct.gov,tn.gov,vi.gov"}, {"y": "2022", "g": "g1", "h": "americansamoa.gov,azgovernor.gov,evers.wi.gov,flgov.com,fortaleza.pr.gov,fsmgov.org,gov.alaska.gov,gov.ca.gov,gov.georgia.gov,gov.idaho.gov,gov.illinois.gov,gov.louisiana.gov,gov.nv.gov,gov.texas.gov,governor.cnmi.gov,governor.guam.gov,governor.iowa.gov,governor.ks.gov"}, {"y": "2022", "g": "g2", "h": "governor.ky.gov,governor.maryland.gov,governor.mo.gov,governor.mt.gov,governor.nc.gov,governor.nd.gov,governor.nebraska.gov,governor.nh.gov,governor.ny.gov,governor.ohio.gov,governor.ri.gov,governor.sc.gov,governor.sd.gov,governor.state.nm.us,governor.utah.gov,governor.vermont.gov,governor.virginia.gov,governor.wa.gov"}, {"y": "2022", "g": "g3", "h": "governor.wv.gov,governor.wyo.gov,governorreeves.ms.gov,in.gov,maine.gov,mass.gov,mayor.dc.gov,michigan.gov,mn.gov,nj.gov,oklahoma.gov,oregon.gov,pa.gov,portal.ct.gov,tn.gov,vi.gov"}, {"y": "2023", "g": "g1", "h": "americansamoa.gov,azgovernor.gov,evers.wi.gov,flgov.com,fortaleza.pr.gov,fsmgov.org,gov.alaska.gov,gov.ca.gov,gov.georgia.gov,gov.idaho.gov,gov.illinois.gov,gov.louisiana.gov,gov.nv.gov,gov.texas.gov,governor.cnmi.gov,governor.guam.gov,governor.iowa.gov,governor.ks.gov"}, {"y": "2023", "g": "g2", "h": "governor.ky.gov,governor.maryland.gov,governor.mo.gov,governor.mt.gov,governor.nc.gov,governor.nd.gov,governor.nebraska.gov,governor.nh.gov,governor.ny.gov,governor.ohio.gov,governor.ri.gov,governor.sc.gov,governor.sd.gov,governor.state.nm.us,governor.utah.gov,governor.vermont.gov,governor.virginia.gov,governor.wa.gov"}, {"y": "2023", "g": "g3", "h": "governor.wv.gov,governor.wyo.gov,governorreeves.ms.gov,in.gov,maine.gov,mass.gov,mayor.dc.gov,michigan.gov,mn.gov,nj.gov,oklahoma.gov,oregon.gov,pa.gov,portal.ct.gov,tn.gov,vi.gov"}, {"y": "2024", "g": "g1", "h": "americansamoa.gov,azgovernor.gov,colorado.gov,evers.wi.gov,flgov.com,fortaleza.pr.gov,fsmgov.org,gov.alaska.gov,gov.ca.gov,gov.georgia.gov,gov.idaho.gov,gov.illinois.gov,gov.louisiana.gov,gov.nv.gov,gov.texas.gov,governor.alabama.gov,governor.arkansas.gov,governor.cnmi.gov,governor.delaware.gov"}, {"y": "2024", "g": "g2", "h": "governor.guam.gov,governor.hawaii.gov,governor.iowa.gov,governor.ks.gov,governor.ky.gov,governor.maryland.gov,governor.mo.gov,governor.mt.gov,governor.nc.gov,governor.nd.gov,governor.nebraska.gov,governor.nh.gov,governor.ny.gov,governor.ohio.gov,governor.ri.gov,governor.sc.gov,governor.sd.gov,governor.state.nm.us,governor.utah.gov"}, {"y": "2024", "g": "g3", "h": "governor.vermont.gov,governor.virginia.gov,governor.wa.gov,governor.wv.gov,governor.wyo.gov,governorreeves.ms.gov,in.gov,mass.gov,mayor.dc.gov,michigan.gov,mn.gov,nj.gov,oklahoma.gov,oregon.gov,pa.gov,portal.ct.gov,tn.gov,vi.gov"}, {"y": "2025", "g": "g1", "h": "americansamoa.gov,azgovernor.gov,colorado.gov,evers.wi.gov,flgov.com,fortaleza.pr.gov,fsmgov.org,gov.alaska.gov,gov.ca.gov,gov.georgia.gov,gov.idaho.gov,gov.illinois.gov,gov.louisiana.gov,gov.nv.gov,gov.texas.gov,governor.alabama.gov,governor.arkansas.gov,governor.cnmi.gov,governor.delaware.gov"}, {"y": "2025", "g": "g2", "h": "governor.guam.gov,governor.hawaii.gov,governor.iowa.gov,governor.ks.gov,governor.ky.gov,governor.maryland.gov,governor.mo.gov,governor.mt.gov,governor.nc.gov,governor.nd.gov,governor.nebraska.gov,governor.nh.gov,governor.ny.gov,governor.ohio.gov,governor.ri.gov,governor.sc.gov,governor.sd.gov,governor.state.nm.us,governor.utah.gov"}, {"y": "2025", "g": "g3", "h": "governor.vermont.gov,governor.virginia.gov,governor.wa.gov,governor.wv.gov,governor.wyo.gov,governorreeves.ms.gov,in.gov,maine.gov,mass.gov,mayor.dc.gov,michigan.gov,mn.gov,nj.gov,oklahoma.gov,oregon.gov,pa.gov,portal.ct.gov,tn.gov,vi.gov"}, {"y": "2026", "g": "g1", "h": "americansamoa.gov,azgovernor.gov,colorado.gov,evers.wi.gov,flgov.com,fortaleza.pr.gov,fsmgov.org,gov.alaska.gov,gov.ca.gov,gov.georgia.gov,gov.idaho.gov,gov.illinois.gov,gov.louisiana.gov,gov.nv.gov,gov.texas.gov,governor.alabama.gov,governor.arkansas.gov,governor.cnmi.gov,governor.delaware.gov"}, {"y": "2026", "g": "g2", "h": "governor.guam.gov,governor.hawaii.gov,governor.iowa.gov,governor.ks.gov,governor.ky.gov,governor.maryland.gov,governor.mo.gov,governor.mt.gov,governor.nc.gov,governor.nd.gov,governor.nebraska.gov,governor.nh.gov,governor.ny.gov,governor.ohio.gov,governor.ri.gov,governor.sc.gov,governor.sd.gov,governor.state.nm.us,governor.utah.gov"}, {"y": "2026", "g": "g3", "h": "governor.vermont.gov,governor.virginia.gov,governor.wa.gov,governor.wv.gov,governor.wyo.gov,governorreeves.ms.gov,in.gov,maine.gov,mass.gov,mayor.dc.gov,michigan.gov,mn.gov,nj.gov,oklahoma.gov,oregon.gov,pa.gov,portal.ct.gov,tn.gov,vi.gov"}]
+    steps:
+      - name: GDELT DOC API article volume retry for governor and mayor office domains that came back empty or missing in govdomains1, one year per job, 30 second pacing
+        continue-on-error: true
+        env:
+          Y_: ${{ matrix.y }}
+          HOSTS_: ${{ matrix.h }}
+        run: |
+          mkdir -p out
+          cat > q.py <<'PY'
+          import os, re, json, time, urllib.request, urllib.parse
+          yr = int(os.environ["Y_"]); H = [h for h in os.environ["HOSTS_"].split(",") if h]
+          log = open("out/log.txt", "w")
+          summ = open("out/summary.tsv", "w"); summ.write("host\tyear\tdays\ttotal_articles\tfirst_norm\ttries\n")
+          time.sleep(60)
+          for host in H:
+              q = "domain:%s sourcelang:english" % host
+              start = "%d0101000000" % yr
+              end = time.strftime("%Y%m%d235959") if yr >= 2026 else "%d1231235959" % yr
+              url = "https://api.gdeltproject.org/api/v2/doc/doc?" + urllib.parse.urlencode({"query": q, "mode": "timelinevolraw", "format": "json", "timelinesmooth": "0", "startdatetime": start, "enddatetime": end})
+              best = None; tries = 0; empty = 0
+              for a in range(8):
+                  tries += 1; err = ""
+                  try:
+                      r = urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "kaim-research/1.0 (info@example.com)"}), timeout=180).read().decode("utf-8", "replace")
+                      if r.startswith("{"):
+                          js = json.loads(r); data = (js.get("timeline") or [{}])[0].get("data", [])
+                          if data or best is None: best = (r, data)
+                          log.write("%s %d attempt %d ok days=%d\n" % (host, yr, a, len(data))); log.flush()
+                          if data: break
+                          empty += 1
+                          if empty >= 3: break
+                          time.sleep(60); continue
+                      err = r[:80]
+                  except Exception as e:
+                      err = repr(e)[:120]
+                  log.write("%s %d attempt %d %s\n" % (host, yr, a, err)); log.flush()
+                  time.sleep(180)
+              if best:
+                  r, data = best
+                  slug = re.sub("[^a-z0-9]+", "_", host.lower()).strip("_")
+                  open("out/dom_%s_%d.json" % (slug, yr), "w").write(r)
+                  summ.write("%s\t%d\t%d\t%d\t%s\t%d\n" % (host, yr, len(data), sum(d.get("value", 0) for d in data), data[0].get("norm") if data else "", tries)); summ.flush()
+                  log.write("%s %d final days=%d\n" % (host, yr, len(data))); log.flush()
+              else:
+                  log.write("%s %d FAILED no valid response\n" % (host, yr)); log.flush()
+              time.sleep(30)
+          summ.close(); log.close()
+          PY
+          python3 q.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gdelt-govdomains2-governors-${{ matrix.y }}${{ matrix.g }}
+          path: out/
 
