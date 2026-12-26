@@ -1,1 +1,70 @@
+name: gdelt-holidays1
+'on':
+  workflow_dispatch:
+    inputs:
+      year:
+        description: 'One year to pull, for example 2024 (start 2 or 3 years at once)'
+        required: true
+        default: '2024'
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - name: GDELT DOC API, holiday and event terms, one year per run
+        continue-on-error: true
+        env:
+          YEAR_: ${{ github.event.inputs.year }}
+        run: |
+          mkdir -p out
+          cat > q.py <<'PY'
+          import os, re, time, urllib.request, urllib.parse
+          TERMS = {
+            "thanksgiving": "Thanksgiving",
+            "christmas": "Christmas",
+            "black_friday": "\"Black Friday\"",
+            "memorial_day": "\"Memorial Day\"",
+            "fourth_of_july": "\"Fourth of July\"",
+            "labor_day": "\"Labor Day\"",
+            "new_years_eve": "\"New Year's Eve\"",
+            "super_bowl": "\"Super Bowl\"",
+            "parade": "parade",
+            "holiday_travel": "\"holiday travel\"",
+            "vacation": "vacation",
+            "holiday_shopping": "\"holiday shopping\"",
+          }
+          yr = int(os.environ["YEAR_"])
+          log = open("out/log.txt", "w")
+          time.sleep(60)
+          start = "%d0101000000" % yr
+          end = time.strftime("%Y%m%d235959") if yr >= 2026 else "%d1231235959" % yr
+          for slug, term in TERMS.items():
+              params = {"query": term + " sourcelang:english", "mode": "timelinevolraw", "format": "json", "timelinesmooth": "0", "startdatetime": start, "enddatetime": end}
+              url = "https://api.gdeltproject.org/api/v2/doc/doc?" + urllib.parse.urlencode(params)
+              err = ""
+              for a in range(14):
+                  try:
+                      req = urllib.request.Request(url, headers={"User-Agent": "kaim-research/1.0"})
+                      r = urllib.request.urlopen(req, timeout=180).read().decode("utf-8", "replace")
+                      if r.startswith("{"):
+                          open("out/topic_society_holidays__%s_%d.json" % (slug, yr), "w").write(r)
+                          log.write("%s %d ok len=%d\n" % (slug, yr, len(r))); log.flush()
+                          break
+                      err = r[:80]
+                      if "too short" in r or "too long" in r:
+                          log.write("%s %d STOP phrase rejected: %s\n" % (slug, yr, err)); log.flush()
+                          break
+                  except Exception as e:
+                      err = repr(e)[:120]
+                  log.write("%s %d attempt %d %s\n" % (slug, yr, a, err)); log.flush()
+                  time.sleep(900)
+              time.sleep(60)
+          log.close()
+          PY
+          python3 q.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gdelt-holidays1-${{ github.event.inputs.year }}
+          path: out/
 
