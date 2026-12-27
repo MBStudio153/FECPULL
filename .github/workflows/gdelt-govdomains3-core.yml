@@ -1,1 +1,66 @@
+name: gdelt-govdomains3-core
+'on': workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include: [{"y": "2019", "g": "c3a", "h": "cnn.com"}, {"y": "2020", "g": "c3b", "h": "mil,nytimes.com"}, {"y": "2020", "g": "c3c", "h": "washingtonpost.com,cnn.com"}, {"y": "2021", "g": "c3d", "h": "washingtonpost.com,cnn.com"}, {"y": "2021", "g": "c3e", "h": "defense.gov"}, {"y": "2022", "g": "c3f", "h": "af.mil,marines.mil"}, {"y": "2022", "g": "c3g", "h": "defense.gov"}, {"y": "2023", "g": "c3h", "h": "whitehouse.gov"}, {"y": "2025", "g": "c3i", "h": "washingtonpost.com"}, {"y": "2026", "g": "c3j", "h": "navy.mil,af.mil"}, {"y": "2026", "g": "c3k", "h": "marines.mil,defense.gov"}, {"y": "2026", "g": "c3l", "h": "washingtonpost.com"}]
+    steps:
+      - name: GDELT DOC API article volume retry for core domains (White House, military, State, gov and mil aggregates, news controls) that came back empty or missing in govdomains2, one year per job, 30 second pacing
+        continue-on-error: true
+        env:
+          Y_: ${{ matrix.y }}
+          HOSTS_: ${{ matrix.h }}
+        run: |
+          mkdir -p out
+          cat > q.py <<'PY'
+          import os, re, json, time, urllib.request, urllib.parse
+          yr = int(os.environ["Y_"]); H = [h for h in os.environ["HOSTS_"].split(",") if h]
+          log = open("out/log.txt", "w")
+          summ = open("out/summary.tsv", "w"); summ.write("host\tyear\tdays\ttotal_articles\tfirst_norm\ttries\n")
+          time.sleep(120)
+          for host in H:
+              q = "domain:%s sourcelang:english" % host
+              start = "%d0101000000" % yr
+              end = time.strftime("%Y%m%d235959") if yr >= 2026 else "%d1231235959" % yr
+              url = "https://api.gdeltproject.org/api/v2/doc/doc?" + urllib.parse.urlencode({"query": q, "mode": "timelinevolraw", "format": "json", "timelinesmooth": "0", "startdatetime": start, "enddatetime": end})
+              best = None; tries = 0; empty = 0
+              for a in range(8):
+                  tries += 1; err = ""
+                  try:
+                      r = urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "kaim-research/1.0 (info@example.com)"}), timeout=180).read().decode("utf-8", "replace")
+                      if r.startswith("{"):
+                          js = json.loads(r); data = (js.get("timeline") or [{}])[0].get("data", [])
+                          if data or best is None: best = (r, data)
+                          log.write("%s %d attempt %d ok days=%d\n" % (host, yr, a, len(data))); log.flush()
+                          if data: break
+                          empty += 1
+                          if empty >= 3: break
+                          time.sleep(60); continue
+                      err = r[:80]
+                  except Exception as e:
+                      err = repr(e)[:120]
+                  log.write("%s %d attempt %d %s\n" % (host, yr, a, err)); log.flush()
+                  time.sleep(180)
+              if best:
+                  r, data = best
+                  slug = re.sub("[^a-z0-9]+", "_", host.lower()).strip("_")
+                  open("out/dom_%s_%d.json" % (slug, yr), "w").write(r)
+                  summ.write("%s\t%d\t%d\t%d\t%s\t%d\n" % (host, yr, len(data), sum(d.get("value", 0) for d in data), data[0].get("norm") if data else "", tries)); summ.flush()
+                  log.write("%s %d final days=%d\n" % (host, yr, len(data))); log.flush()
+              else:
+                  log.write("%s %d FAILED no valid response\n" % (host, yr)); log.flush()
+              time.sleep(30)
+          summ.close(); log.close()
+          PY
+          python3 q.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gdelt-govdomains3-core-${{ matrix.y }}${{ matrix.g }}
+          path: out/
 
