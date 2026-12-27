@@ -1,1 +1,73 @@
+name: bts-history-probe1
+'on': workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: BTS airline passenger history before 2014 probe (T-100 database table pages, download links, data.transportation.gov catalog search, annual passenger data element pages), saves raw pages, link lists and any small data files, with a log
+        continue-on-error: true
+        run: |
+          mkdir -p out
+          cat > q.py <<'PY'
+          import re, json, time, urllib.request, urllib.error, urllib.parse
+          log = open("out/log.txt", "w")
+          H = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36", "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8", "Accept-Language": "en-US,en;q=0.9"}
+          def get(u, tries=3, to=300):
+              for a in range(tries):
+                  try:
+                      return urllib.request.urlopen(urllib.request.Request(u, headers=H), timeout=to).read()
+                  except urllib.error.HTTPError as e:
+                      log.write("%s HTTP %s\n" % (u, e.code)); log.flush()
+                      if e.code in (404, 410): return None
+                  except Exception as e:
+                      log.write("%s %r\n" % (u, str(e)[:100])); log.flush()
+                  time.sleep(10 * (a + 1))
+              return None
+          def slug(u): return re.sub("[^a-z0-9]+", "_", u.lower())[:90]
+          PAGES = [
+              "https://www.transtats.bts.gov/DatabaseInfo.asp?QO_VQ=EEE",
+              "https://www.transtats.bts.gov/Tables.asp?QO_VQ=EEE",
+              "https://www.transtats.bts.gov/Tables.asp?QO_VQ=EED",
+              "https://www.transtats.bts.gov/Data_Elements.aspx?Qn6n=I",
+              "https://www.bts.gov/topics/airlines-and-airports/airline-information",
+              "https://www.bts.gov/browse-statistical-products-and-data/bts-publications/data-bank-28ds-t-100-domestic-segment-data-us",
+              "https://www.bts.gov/browse-statistical-products-and-data/bts-publications/data-bank-28dm-t-100-domestic-market-data-us",
+              "https://www.bts.gov/learn-about-bts-and-our-work/statistical-methods-and-policies/aviation-revenue-passenger-miles",
+              "https://www.bts.gov/content/us-airline-traffic-data",
+              "https://www.bts.gov/newsroom/2024-us-airline-traffic-data",
+          ]
+          links = set()
+          for p in PAGES:
+              b = get(p)
+              if b is None: log.write("%s FAILED\n" % p); continue
+              t = b.decode("utf-8", "replace"); open("out/page_%s.html" % slug(p), "w").write(t)
+              log.write("%s ok %d chars\n" % (p, len(t)))
+              for l in re.findall(r'(?:href|src)="([^"]+)"', t):
+                  if re.search(r"\.(xlsx|xls|csv|zip|pdf)(\?|$)|PREZIP|Download|T100|T_100|t-100|passenger", l, re.I):
+                      links.add(urllib.parse.urljoin(p, l.replace("&amp;", "&")))
+              time.sleep(5)
+          # data.transportation.gov catalog search for other T-100 / passenger datasets
+          for q in ("T100", "T-100 segment", "air carrier statistics", "airline passengers", "enplanements", "Aviation Facts and Figures"):
+              u = "https://data.transportation.gov/api/catalog/v1?limit=50&q=" + urllib.parse.quote(q)
+              b = get(u)
+              if b: open("out/catalog_%s.json" % slug(q), "wb").write(b); log.write("catalog %s ok %d bytes\n" % (q, len(b)))
+              time.sleep(5)
+          open("out/links.txt", "w").write("\n".join(sorted(links)))
+          n = 0
+          for u in sorted(links):
+              if not re.search(r"\.(xlsx|xls|csv|zip)(\?|$)", u, re.I): continue
+              if n >= 40: break
+              b = get(u, 1)
+              if b and len(b) < 60000000:
+                  open("out/data_%02d_%s" % (n, re.sub(r"[^A-Za-z0-9._-]+", "_", u.rsplit("/", 1)[-1])[:80]), "wb").write(b); log.write("saved %s %d bytes\n" % (u, len(b))); n += 1
+              time.sleep(5)
+          log.close()
+          PY
+          python3 q.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bts-history-probe1
+          path: out/
 
