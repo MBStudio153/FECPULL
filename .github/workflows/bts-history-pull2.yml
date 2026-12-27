@@ -1,1 +1,53 @@
+name: bts-history-pull2
+'on': workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Pull BTS air datasets from data.bts.gov (public domain, U.S. Government)
+        run: |
+          mkdir -p out
+          python3 - <<'PY'
+          import urllib.request, json, time
+          IDS = {
+            "bu82-4pwz": "AFF T100 Segment Summary (by year)",
+            "jqx4-4iha": "AFF T100 Segment Summary Monthly",
+            "6vnx-7g89": "Air Travel Total (non-seasonally adjusted)",
+            "em4z-nqt3": "Air Travel Domestic (non-seasonally adjusted)",
+            "rdsi-pmvz": "Air Travel International (non-seasonally adjusted)",
+            "2ydv-qfge": "Enplanements at Top 50 US Airports",
+            "3xj5-daif": "T100 Preliminary Estimates",
+            "fvyu-s47e": "US Air Carrier Passenger Traffic",
+          }
+          log = open("out/log.txt", "w")
+          for i, label in IDS.items():
+              for host in ("https://data.bts.gov", "https://data.transportation.gov"):
+                  url = host + "/resource/" + i + ".json?$limit=50000"
+                  ok = False
+                  for a in range(3):
+                      try:
+                          req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 kaim-research/1.0", "Accept": "application/json"})
+                          r = urllib.request.urlopen(req, timeout=120).read().decode("utf-8", "replace")
+                          d = json.loads(r)
+                          open("out/%s.json" % i, "w").write(r)
+                          log.write("%s %s ok rows=%d fields=%s\n" % (i, label, len(d), list(d[0].keys())[:12] if d else []))
+                          if d: log.write("   first=%s\n   last=%s\n" % (json.dumps(d[0])[:300], json.dumps(d[-1])[:300]))
+                          ok = True; break
+                      except Exception as e:
+                          log.write("%s %s attempt %d %s\n" % (i, host, a, repr(e)[:150])); time.sleep(10)
+                  log.flush()
+                  if ok: break
+              try:
+                  req = urllib.request.Request("https://data.bts.gov/api/views/%s.json" % i, headers={"User-Agent": "Mozilla/5.0 kaim-research/1.0"})
+                  open("out/%s_meta.json" % i, "w").write(urllib.request.urlopen(req, timeout=60).read().decode("utf-8", "replace"))
+              except Exception as e:
+                  log.write("%s meta %s\n" % (i, repr(e)[:120]))
+          log.close()
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bts-history-pull2
+          path: out/
 
