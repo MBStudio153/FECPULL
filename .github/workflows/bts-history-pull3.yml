@@ -1,1 +1,42 @@
+name: bts-history-pull3
+'on': workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Pull BTS Monthly Transportation Statistics (public domain, U.S. Government)
+        run: |
+          mkdir -p out
+          python3 - <<'PY'
+          import urllib.request, json, time
+          log = open("out/log.txt", "w")
+          for i in ("crem-w557", "6vnx-7g89", "em4z-nqt3", "rdsi-pmvz"):
+              for host in ("https://data.bts.gov", "https://data.transportation.gov"):
+                  for path in ("/resource/%s.json?$limit=50000" % i, "/api/views/%s/rows.csv?accessType=DOWNLOAD" % i):
+                      ok = False
+                      for a in range(3):
+                          try:
+                              req = urllib.request.Request(host + path, headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/124 Safari/537.36", "Accept": "*/*"})
+                              r = urllib.request.urlopen(req, timeout=180).read()
+                              ext = "csv" if "csv" in path else "json"
+                              open("out/%s.%s" % (i, ext), "wb").write(r)
+                              log.write("%s %s%s ok bytes=%d\n" % (i, host, path[:40], len(r))); ok = True; break
+                          except Exception as e:
+                              log.write("%s %s%s attempt %d %s\n" % (i, host, path[:40], a, repr(e)[:120])); time.sleep(8)
+                      log.flush()
+                      if ok: break
+                  if ok: break
+              try:
+                  req = urllib.request.Request("https://data.bts.gov/api/views/%s.json" % i, headers={"User-Agent": "Mozilla/5.0 Chrome/124"})
+                  open("out/%s_meta.json" % i, "wb").write(urllib.request.urlopen(req, timeout=60).read())
+              except Exception as e:
+                  log.write("%s meta %s\n" % (i, repr(e)[:120]))
+          log.close()
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bts-history-pull3
+          path: out/
 
