@@ -1,1 +1,49 @@
+name: space-hazards-pull1
+'on': workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Pull NASA CNEOS and probe NOAA space weather and volcano sources (U.S. Government data)
+        run: |
+          mkdir -p out
+          python3 - <<'PY'
+          import urllib.request, json, time, re
+          H = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/124 Safari/537.36", "Accept": "*/*"}
+          log = open("out/log.txt", "w")
+          def get(name, url, tries=3):
+              for a in range(tries):
+                  try:
+                      r = urllib.request.urlopen(urllib.request.Request(url, headers=H), timeout=180).read()
+                      open("out/" + name, "wb").write(r)
+                      log.write("%s ok bytes=%d %s\n" % (name, len(r), url)); log.flush(); return r
+                  except Exception as e:
+                      log.write("%s attempt %d %s %s\n" % (name, a, repr(e)[:140], url)); log.flush(); time.sleep(8)
+              return None
+          # NASA JPL CNEOS (public data, NASA)
+          get("cneos_cad_1900_2026_0.05au.json", "https://ssd-api.jpl.nasa.gov/cad.api?date-min=1900-01-01&date-max=2026-12-31&dist-max=0.05&body=Earth&neo=true&fullname=true&diameter=true")
+          get("cneos_cad_1900_2026_1LD.json", "https://ssd-api.jpl.nasa.gov/cad.api?date-min=1900-01-01&date-max=2026-12-31&dist-max=1LD&body=Earth&fullname=true&diameter=true")
+          get("cneos_fireballs_all.json", "https://ssd-api.jpl.nasa.gov/fireball.api")
+          get("cneos_sentry_summary.json", "https://ssd-api.jpl.nasa.gov/sentry.api")
+          # NOAA volcano events (NCEI hazard service)
+          for i, u in enumerate(["https://www.ngdc.noaa.gov/hazel/hazard-service/api/v1/volcanoes?minYear=1900&maxYear=2026", "https://www.ngdc.noaa.gov/hazel/hazard-service/api/v1/volcanoes", "https://www.ngdc.noaa.gov/hazel/hazard-service/api/v1/volcanolocations"]):
+              get("noaa_volcano_try%d.json" % i, u)
+          # NOAA space weather pages and flare data discovery
+          pages = ["https://www.ncei.noaa.gov/node/2262", "https://www.ncei.noaa.gov/node/2225", "https://www.ncei.noaa.gov/products/space-weather/legacy-data/solar-flares-events", "https://ngdc.noaa.gov/stp/solar/solarflares.html", "https://www.ncei.noaa.gov/pub/data/swpc/", "https://www.ncei.noaa.gov/pub/data/swpc/solar-flares/", "https://services.swpc.noaa.gov/json/goes/primary/xray-flares-7-day.json", "https://services.swpc.noaa.gov/text/solar-proton-events.txt"]
+          links = []
+          for p in pages:
+              r = get("page_" + re.sub("[^a-z0-9]+", "_", p.lower())[:90] + ".html", p, 2)
+              if r:
+                  t = r.decode("utf-8", "replace")
+                  for l in re.findall(r'href="([^"]+)"', t):
+                      if re.search(r"(flare|spe|proton|xray|x-ray|goes).*\.(txt|csv|json|zip|gz)$|/$", l, re.I): links.append(p + " -> " + l)
+          open("out/links.txt", "w").write("\n".join(links))
+          log.close()
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: space-hazards-pull1
+          path: out/
 
