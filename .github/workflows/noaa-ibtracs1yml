@@ -1,1 +1,46 @@
+name: noaa-ibtracs1
+# Pulls NOAA NCEI IBTrACS v04r01 best-track storms, one basin per job (two at a time):
+# WP = Western North Pacific (typhoons, for the China check), NA = North Atlantic (hurricanes,
+# for the Europe and Americas check). Files saved exactly as published, gzipped and split
+# into 8 MB parts if large. No API key.
+# Citation: NOAA's International Best Track Archive for Climate Stewardship (IBTrACS) data,
+# accessed on <pull date>. doi:10.25921/82ty-9e16. NOAA and NCEI give no warranty on accuracy.
+'on':
+  workflow_dispatch:
+
+jobs:
+  pull:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      max-parallel: 2
+      matrix:
+        basin: [WP, NA]
+    steps:
+      - name: Download
+        run: |
+          set -u
+          mkdir -p out
+          B="https://www.ncei.noaa.gov/data/international-best-track-archive-for-climate-stewardship-ibtracs/v04r01/access/csv"
+          curl -sS -L --retry 3 -o "out/listing.html" "$B/" || echo "listing failed"
+          curl -sS -L --retry 3 -f -o "out/ibtracs.${{ matrix.basin }}.list.v04r01.csv" \
+            "$B/ibtracs.${{ matrix.basin }}.list.v04r01.csv" || echo "csv download failed" > out/FAILED.txt
+          curl -sS -L --retry 3 -o out/IBTrACS_v04r01_column_documentation.pdf \
+            "https://www.ncei.noaa.gov/sites/default/files/2025-09/IBTrACS_v04r01_column_documentation.pdf" || true
+          date -u > out/pulled_utc.txt
+          ls -l out
+      - name: Gzip and split if large
+        run: |
+          cd out
+          f="ibtracs.${{ matrix.basin }}.list.v04r01.csv"
+          if [ -f "$f" ]; then
+            gzip -c "$f" | split -b 8M -d -a 2 - "${f}.gz.part_"
+            rm "$f"
+            echo "Rejoin: cat ${f}.gz.part_* | gunzip > $f" > HOW_TO_REJOIN.txt
+          fi
+          ls -l
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ibtracs-${{ matrix.basin }}
+          path: out
 
