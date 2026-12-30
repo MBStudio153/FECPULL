@@ -1,1 +1,88 @@
+name: noaa-reaches1
+# Pulls the NOAA NCEI REACHES Chinese Historical Climate Database (public NOAA files).
+# No API key. Files are saved exactly as published. Files over 9 MB are gzipped and
+# split into 8 MB parts so each artifact stays under the Drive connector's 10 MB limit.
+# Citation to keep with the data: Wang, P.-K., et al. (2018) Construction of the REACHES
+# Climate Database Based on Historical Documents of China, Scientific Data (PMC6298253);
+# NOAA NCEI Paleoclimatology, REACHES Chinese Historical Climate Database (study 23410).
+'on':
+  workflow_dispatch:
+
+jobs:
+  pull:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Download directory listings and files
+        run: |
+          set -u
+          mkdir -p raw out/small out/big
+          BASE="https://www.ncei.noaa.gov/pub/data/paleo/historical/asia/china"
+          for d in "" "reaches/" "reaches/old_versions/" "wang2025/"; do
+            tag=$(echo "${d:-root}" | tr '/' '_')
+            curl -sS -L --retry 3 -o "out/small/listing_${tag}.html" "$BASE/$d" || echo "listing failed $d"
+          done
+          # Collect file links from each listing
+          : > raw/urls.txt
+          for d in "" "reaches/" "reaches/old_versions/" "wang2025/"; do
+            tag=$(echo "${d:-root}" | tr '/' '_')
+            grep -o 'href="[^"?/][^"?]*"' "out/small/listing_${tag}.html" 2>/dev/null \
+              | sed 's/href="//; s/"$//' \
+              | grep -v '^\(http\|\.\.\)' \
+              | sed "s#^#$BASE/$d#" >> raw/urls.txt
+          done
+          sort -u raw/urls.txt > raw/urls_unique.txt
+          cp raw/urls_unique.txt out/small/urls_found.txt
+          wc -l raw/urls_unique.txt
+          # Download every file except the 26 MB xlsx copy and the 14 MB spatial polygon zip
+          while read -r u; do
+            case "$u" in
+              *noaa-reaches-vol234.xlsx|*spatialpolygon.zip) echo "SKIP $u" >> out/small/skipped.txt; continue;;
+            esac
+            rel=${u#"$BASE/"}
+            safe=$(echo "$rel" | tr '/' '__')
+            curl -sS -L --retry 3 -o "raw/$safe" "$u" || echo "FAILED $u" >> out/small/failed.txt
+          done < raw/urls_unique.txt
+          ls -l raw | head -100
+      - name: Sort into small files and split parts
+        run: |
+          set -u
+          cd raw
+          for f in *; do
+            [ -f "$f" ] || continue
+            sz=$(stat -c %s "$f")
+            if [ "$sz" -gt 9000000 ]; then
+              gzip -c "$f" | split -b 8M -d -a 2 - "../out/big/${f}.gz.part_"
+            else
+              cp "$f" ../out/small/
+            fi
+          done
+          cd ..
+          # Hand out big parts, one per artifact folder
+          i=0
+          for p in out/big/*; do
+            [ -f "$p" ] || continue
+            i=$((i+1))
+            mkdir -p "out/part$i"
+            mv "$p" "out/part$i/"
+          done
+          du -sh out/small out/part* 2>/dev/null
+          echo "Assemble with: cat <name>.gz.part_* | gunzip > <name>" > out/small/HOW_TO_REJOIN.txt
+          date -u > out/small/pulled_utc.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reaches-small
+          path: out/small
+      - uses: actions/upload-artifact@v4
+        with: {name: reaches-part1, path: out/part1, if-no-files-found: ignore}
+      - uses: actions/upload-artifact@v4
+        with: {name: reaches-part2, path: out/part2, if-no-files-found: ignore}
+      - uses: actions/upload-artifact@v4
+        with: {name: reaches-part3, path: out/part3, if-no-files-found: ignore}
+      - uses: actions/upload-artifact@v4
+        with: {name: reaches-part4, path: out/part4, if-no-files-found: ignore}
+      - uses: actions/upload-artifact@v4
+        with: {name: reaches-part5, path: out/part5, if-no-files-found: ignore}
+      - uses: actions/upload-artifact@v4
+        with: {name: reaches-part6, path: out/part6, if-no-files-found: ignore}
 
