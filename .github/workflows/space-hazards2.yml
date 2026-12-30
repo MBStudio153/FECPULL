@@ -1,1 +1,62 @@
+name: space-hazards-pull2
+'on': workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        k: [volcano, flares]
+    steps:
+      - name: Pull NOAA NCEI significant volcanic eruptions (all pages) or NOAA NCEI GOES X-ray flare lists
+        env:
+          K_: ${{ matrix.k }}
+        run: |
+          mkdir -p out
+          cat > q.py <<'PY'
+          import os, re, time, urllib.request, urllib.parse
+          H = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/124 Safari/537.36"}
+          log = open("out/log.txt", "w")
+          def get(url, binary=False, tries=4):
+              for a in range(tries):
+                  try:
+                      b = urllib.request.urlopen(urllib.request.Request(url, headers=H), timeout=180).read()
+                      return b if binary else b.decode("utf-8", "replace")
+                  except Exception as e:
+                      log.write("attempt %d %s %s\n" % (a, repr(e)[:140], url)); log.flush(); time.sleep(10)
+              return None
+          if os.environ["K_"] == "volcano":
+              base = "https://www.ngdc.noaa.gov/hazel/hazard-service/api/v1/volcanoes"
+              for p in range(1, 8):
+                  for name in ("page", "pageNumber"):
+                      r = get("%s?%s=%d&itemsPerPage=200" % (base, name, p))
+                      if r:
+                          open("out/volcanoes_%s_%d.json" % (name, p), "w").write(r); log.write("%s %d ok bytes=%d first=%s\n" % (name, p, len(r), r[:60].replace("\n", " "))); log.flush()
+                      time.sleep(2)
+              meta = get("https://www.ngdc.noaa.gov/hazel/hazard-service/api/v1/volcanolocations?page=1")
+              if meta: open("out/volcanolocations_1.json", "w").write(meta)
+          else:
+              root = "https://www.ngdc.noaa.gov/stp/space-weather/solar-data/solar-features/solar-flares/x-rays/goes/xrs/"
+              idx = get(root)
+              if idx:
+                  open("out/xrs_listing.html", "w").write(idx)
+                  files = sorted(set(re.findall(r'href="([^"?/][^"]*\.(?:txt|csv|json|dat|tsv|gz))"', idx, re.I)))
+                  log.write("listing ok, %d files\n" % len(files)); log.flush()
+                  for f in files[:300]:
+                      b = get(root + f, True, 3)
+                      if b: open("out/" + re.sub(r"[^A-Za-z0-9._-]", "_", f), "wb").write(b); log.write("ok %s bytes=%d\n" % (f, len(b)))
+                      log.flush(); time.sleep(1)
+              for u in ("https://www.ngdc.noaa.gov/stp/space-weather/solar-data/solar-features/solar-flares/x-rays/goes/", "https://www.ncei.noaa.gov/data/goes-space-environment-monitor/access/"):
+                  r = get(u)
+                  if r: open("out/listing_" + re.sub(r"[^A-Za-z0-9]", "_", u)[-60:] + ".html", "w").write(r)
+          log.close()
+          PY
+          python3 q.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: space-hazards-pull2-${{ matrix.k }}
+          path: out/
 
