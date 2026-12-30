@@ -1,1 +1,68 @@
+name: fireballs-land1
+'on': workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Tally fireballs over land and over the United States (NASA/JPL fireball data, Natural Earth public domain boundaries)
+        run: |
+          mkdir -p out
+          pip install pyshp shapely > out/pip.txt 2>&1 || true
+          python3 - <<'PY'
+          import json, urllib.request, zipfile, io, csv, collections
+          H = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/124 Safari/537.36"}
+          log = open("out/log.txt", "w")
+          def get(url, binary=False):
+              for a in range(4):
+                  try:
+                      b = urllib.request.urlopen(urllib.request.Request(url, headers=H), timeout=180).read()
+                      return b if binary else b.decode("utf-8", "replace")
+                  except Exception as e:
+                      log.write("attempt %d %s %s\n" % (a, repr(e)[:140], url)); log.flush()
+              return None
+          fb = get("https://ssd-api.jpl.nasa.gov/fireball.api")
+          open("out/cneos_fireballs_all.json", "w").write(fb or "")
+          z = None
+          for u in ("https://naciscdn.org/naturalearth/50m/cultural/ne_50m_admin_0_countries.zip", "https://naturalearth.s3.amazonaws.com/50m_cultural/ne_50m_admin_0_countries.zip"):
+              z = get(u, True)
+              if z: log.write("boundaries from %s bytes=%d\n" % (u, len(z))); break
+          if not (fb and z):
+              log.write("missing input; stopping\n"); log.close(); raise SystemExit(0)
+          import shapefile
+          from shapely.geometry import shape, Point
+          from shapely.strtree import STRtree
+          zf = zipfile.ZipFile(io.BytesIO(z)); zf.extractall("out/ne")
+          r = shapefile.Reader("out/ne/ne_50m_admin_0_countries.shp")
+          fields = [f[0] for f in r.fields[1:]]
+          geoms = []; names = []
+          for sr in r.shapeRecords():
+              rec = dict(zip(fields, sr.record)); geoms.append(shape(sr.shape.__geo_interface__)); names.append((rec.get("ADM0_A3"), rec.get("NAME")))
+          tree = STRtree(geoms)
+          d = json.loads(fb); F = d["fields"]; rows = d["data"]
+          tot = len(rows); withloc = 0; land = 0; us = 0; byc = collections.Counter(); byyear = collections.defaultdict(lambda: [0, 0, 0, 0]); out = []
+          for row in rows:
+              rec = dict(zip(F, row)); y = rec["date"][:4]; byyear[y][0] += 1
+              if rec.get("lat") in (None, "") or rec.get("lon") in (None, ""):
+                  out.append([rec["date"], "", "", "", "no location"]); continue
+              lat = float(rec["lat"]) * (-1 if rec.get("lat-dir") == "S" else 1); lon = float(rec["lon"]) * (-1 if rec.get("lon-dir") == "W" else 1)
+              withloc += 1; byyear[y][1] += 1
+              p = Point(lon, lat); hit = None
+              for idx in tree.query(p):
+                  if geoms[int(idx)].contains(p): hit = names[int(idx)]; break
+              if hit:
+                  land += 1; byyear[y][2] += 1; byc[hit[0]] += 1
+                  if hit[0] == "USA": us += 1; byyear[y][3] += 1
+              out.append([rec["date"], lat, lon, hit[1] if hit else "", "land" if hit else "water or not in the boundary file"])
+          json.dump({"total_events": tot, "with_location": withloc, "over_land": land, "over_usa": us, "by_country": byc.most_common(30), "by_year": {k: v for k, v in sorted(byyear.items())}, "note": "Land test uses Natural Earth 1:50m country polygons (public domain); small islands and coasts may fall outside the polygons. Events are atmospheric fireballs reported by US Government sensors, not meteorite recoveries."}, open("out/fireballs_land_summary.json", "w"), indent=1)
+          w = csv.writer(open("out/fireballs_by_location.csv", "w", newline="")); w.writerow(["date", "lat", "lon", "country", "result"]); w.writerows(out)
+          log.write("total %d with location %d over land %d over USA %d\n" % (tot, withloc, land, us)); log.close()
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fireballs-land1
+          path: |
+            out/
+            !out/ne/**
 
