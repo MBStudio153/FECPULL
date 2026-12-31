@@ -1,1 +1,74 @@
+name: eia-intl2
+# Fix for eia-intl1. The first run read the INTL address out of the EIA bulk manifest with a text search and kept the
+# JSON escape slashes (https:\/\/...), so the download failed. This version parses the manifest as JSON, downloads
+# INTL.zip from the address the manifest gives (https://www.eia.gov/opendata/bulk/INTL.zip), saves the manifest entry,
+# and trims inside the run so every saved file is small enough for the Drive connector:
+#   intl_names.txt       every distinct series name with the country part removed, with series counts and units
+#   intl_generation.jsonl.gz.part_NN   every series whose name mentions generation, exactly as published (all fields,
+#                        including the copyright field), gzip-compressed and split into 8 MB parts
+#   intl_countries.txt   every distinct country or area name in those series
+# EIA terms (https://www.eia.gov/about/copyrights_reuse.php): U.S. government publications are in the public domain;
+# data may be used and distributed with the acknowledgement "Source: U.S. Energy Information Administration (<date>)";
+# licensed or contributed material is excluded, so the copyright field of each series is kept to be checked.
+'on':
+  workflow_dispatch:
+
+jobs:
+  pull:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Download and trim
+        run: |
+          set -u
+          mkdir -p out
+          UA="KAIM-Research-data-pull (info@example.com)"
+          curl -sS -L --retry 3 -A "$UA" -o manifest.txt "https://www.eia.gov/opendata/bulk/manifest.txt" || curl -sS -L --retry 3 -A "$UA" -o manifest.txt "http://api.eia.gov/bulk/manifest.txt" || echo "manifest failed" > out/FAILED_manifest.txt
+          python3 - <<'PY'
+          import json
+          d=json.load(open('manifest.txt',encoding='utf8'))['dataset']['INTL']
+          open('intl_url.txt','w').write(d['accessURL'])
+          json.dump(d,open('out/manifest_INTL_entry.json','w'),indent=1)
+          print(d['accessURL'],d.get('last_updated'))
+          PY
+          URL=$(cat intl_url.txt)
+          curl -sS -L --retry 3 -A "$UA" -o raw_INTL.zip -w '%{http_code} %{size_download}\n' "$URL" | tee out/download_status.txt || echo "INTL download failed" > out/FAILED_intl.txt
+          ls -l raw_INTL.zip | tee -a out/download_status.txt
+          python3 - <<'PY'
+          import zipfile,json,re,gzip,collections
+          z=zipfile.ZipFile('raw_INTL.zip')
+          print(z.testzip(),[(i.filename,i.file_size) for i in z.infolist()])
+          name=z.infolist()[0].filename
+          names=collections.Counter(); units={}; countries=collections.Counter(); n=0; kept=0
+          out=gzip.open('intl_generation.jsonl.gz','wt',encoding='utf8')
+          with z.open(name) as f:
+              for raw in f:
+                  line=raw.decode('utf8',errors='replace').strip()
+                  if not line.startswith('{'): continue
+                  try: d=json.loads(line)
+                  except Exception: continue
+                  if 'series_id' not in d: continue
+                  n+=1
+                  nm=d.get('name','')
+                  parts=[p.strip() for p in nm.split(',')]
+                  generic=', '.join(parts[:-1]) if len(parts)>1 else nm
+                  names[generic]+=1; units.setdefault(generic,d.get('units'))
+                  if 'generation' in nm.lower():
+                      out.write(json.dumps(d,ensure_ascii=False)+'\n'); kept+=1
+                      countries[parts[-1]]+=1
+          out.close()
+          with open('out/intl_names.txt','w',encoding='utf8') as g:
+              g.write('series total %d, kept (name mentions generation) %d\n'%(n,kept))
+              for k,v in sorted(names.items()): g.write('%d\t%s\t%s\n'%(v,units.get(k),k))
+          with open('out/intl_countries.txt','w',encoding='utf8') as g:
+              for k,v in sorted(countries.items()): g.write('%s\t%d\n'%(k,v))
+          print('series',n,'kept',kept)
+          PY
+          ls -l intl_generation.jsonl.gz
+          split -b 8M -d -a 2 intl_generation.jsonl.gz out/intl_generation.jsonl.gz.part_
+          echo "Rejoin: cat intl_generation.jsonl.gz.part_* > intl_generation.jsonl.gz" > out/HOW_TO_REJOIN.txt
+          date -u > out/pulled_utc.txt
+          ls -l out
+      - uses: actions/upload-artifact@v4
+        with: {name: eia-intl2, path: out}
 
