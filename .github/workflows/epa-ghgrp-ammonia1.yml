@@ -1,1 +1,94 @@
+name: epa-ghgrp-ammonia1
+# Pulls EPA Greenhouse Gas Reporting Program Subpart G (Ammonia Manufacturing) tables from the Envirofacts
+# data service (U.S. government, no key). Every U.S. ammonia facility reports (EPA: all facilities, from 2010).
+# Tables: G_SUBPART_LEVEL_INFORMATION joined to PUB_DIM_FACILITY (facility names, places, reporting year,
+# emissions) and G_INFO. Paged 1,000 rows at a time and saved exactly as returned; failures are logged.
+# Terms: EPA data are U.S. government works; credit "U.S. EPA Greenhouse Gas Reporting Program" requested.
+'on':
+  workflow_dispatch:
+
+jobs:
+  pull:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      max-parallel: 2
+      fail-fast: false
+      matrix:
+        table:
+          - "G_SUBPART_LEVEL_INFORMATION/PUB_DIM_FACILITY"
+          - "G_INFO"
+    steps:
+      - name: Download
+        run: |
+          set -u
+          mkdir -p out
+          cat > pull.py <<'PY'
+          import urllib.request, json, sys, time
+          table = sys.argv[1]
+          tag = table.replace("/", "__")
+          UA = {"User-Agent": "KAIM-Research-data-pull (info@example.com)"}
+          bases = ["https://data.epa.gov/efservice", "https://enviro.epa.gov/enviro/efservice"]
+          log = open("out/log.txt", "a")
+          def get(url):
+              last = None
+              for i in range(3):
+                  try:
+                      with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=120) as r:
+                          return r.read()
+                  except Exception as e:
+                      last = e
+                      time.sleep(3)
+              raise last
+          good = None
+          for b in bases:
+              try:
+                  raw = get(f"{b}/{table}/COUNT/JSON")
+                  log.write(f"count {b} {table}: {raw[:200]!r}\n")
+                  good = b
+                  break
+              except Exception as e:
+                  log.write(f"count FAILED {b} {table}: {e}\n")
+          if good is None:
+              sys.exit(0)
+          step = 1000
+          start = 0
+          total = 0
+          with open(f"out/{tag}.jsonl", "w") as f:
+              while True:
+                  url = f"{good}/{table}/rows/{start}:{start+step-1}/JSON"
+                  try:
+                      raw = get(url)
+                  except Exception as e:
+                      log.write(f"page FAILED {url}: {e}\n")
+                      break
+                  try:
+                      rows = json.loads(raw)
+                  except Exception as e:
+                      log.write(f"not JSON {url}: {raw[:200]!r}\n")
+                      break
+                  for r in rows:
+                      f.write(json.dumps(r) + "\n")
+                  total += len(rows)
+                  if len(rows) < step:
+                      break
+                  start += step
+          log.write(f"done {table}: {total} rows\n")
+          PY
+          python3 pull.py "${{ matrix.table }}"
+          # EPA subpart G page and the GHGRP data-sets page, kept for the record
+          UA="KAIM-Research-data-pull (info@example.com)"
+          for u in "https://www.epa.gov/ghgreporting/subpart-g-ammonia-manufacturing" "https://www.epa.gov/ghgreporting/data-sets" "https://www.epa.gov/ghgreporting/ghgrp-and-ghg-inventory-comparison"; do
+            n=$(echo "$u" | sed 's#[^A-Za-z0-9]#_#g' | cut -c1-90)
+            curl -sS -L --retry 3 -A "$UA" -o "out/page_$n" "$u" && echo "ok $u $(stat -c %s out/page_$n)" >> out/log.txt || echo "FAILED $u" >> out/log.txt
+          done
+          date -u > out/pulled_utc.txt
+          cat out/log.txt; du -sh out
+      - name: Name
+        id: nm
+        run: echo "n=$(echo '${{ matrix.table }}' | sed 's#/#_#g')" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: epa-ghgrp-${{ steps.nm.outputs.n }}
+          path: out
 
