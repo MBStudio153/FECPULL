@@ -1,1 +1,46 @@
+name: state-newstart2
+# Follow-up to state-newstart1. The State Department pages that were pulled give only five dated releases of the
+# New START aggregate numbers (1 Sep 2020, 1 Sep 2021, 1 Mar 2022, 1 Sep 2022 and, for the United States only,
+# 1 Mar 2023), and the web-archive copies came back as player wrapper pages without content. This run
+# (a) lists every archived capture of the State Department aggregate-numbers fact sheets through the Internet
+# Archive CDX index (a listing only, no judgment about which to keep), and (b) downloads the raw archived pages
+# (the "id_" form that returns the original file without the archive wrapper) for each capture listed.
+# U.S. government works; credit "U.S. Department of State". Failures are logged, not hidden.
+'on':
+  workflow_dispatch:
+
+jobs:
+  pull:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: List and download captures
+        run: |
+          set -u
+          mkdir -p out/raw
+          UA="KAIM-Research-data-pull (info@example.com)"
+          : > out/log.txt
+          for pat in "state.gov/new-start-treaty-aggregate-numbers-of-strategic-offensive-arms*" "state.gov/t/avc/rls/*" "2009-2017.state.gov/t/avc/rls/*" "state.gov/documents/organization/*" "state.gov/new-start-treaty-fact-sheets*" "state.gov/new-start-treaty*"; do
+            n=$(echo "$pat" | sed 's#[^A-Za-z0-9]#_#g' | cut -c1-60)
+            code=$(curl -sS -L --retry 3 -A "$UA" -o "out/cdx_$n.txt" -w '%{http_code}' "https://web.archive.org/cdx/search/cdx?url=$pat&output=txt&fl=timestamp,original,statuscode,mimetype&filter=statuscode:200&collapse=urlkey&limit=3000" || echo 000)
+            echo "$code cdx $pat $(wc -l < out/cdx_$n.txt 2>/dev/null)" >> out/log.txt
+            sleep 2
+          done
+          # raw pages for captures whose address mentions aggregate numbers, New START or the arms-control fact sheets
+          cat out/cdx_*.txt | grep -i -E "aggregate|new-start|new_start|avc/rls|documents/organization" | awk '{print $1" "$2}' | sort -u | head -400 > out/captures.txt
+          echo "captures $(wc -l < out/captures.txt)" >> out/log.txt
+          i=0
+          while read ts url; do
+            i=$((i+1))
+            code=$(curl -sS -L --retry 2 -A "$UA" -o "out/raw/c_${i}_${ts}" -w '%{http_code}' "https://web.archive.org/web/${ts}id_/${url}" || echo 000)
+            echo "$code $i $ts $url" >> out/log.txt
+            sleep 1
+          done < out/captures.txt
+          date -u > out/pulled_utc.txt
+          tar czf out/raw.tar.gz -C out raw && rm -rf out/raw
+          awk '{print $1}' out/log.txt | sort | uniq -c | head; ls -l out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: state-newstart2
+          path: out
 
