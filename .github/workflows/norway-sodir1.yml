@@ -1,1 +1,37 @@
+name: norway-sodir1
+# Pulls Norwegian Offshore Directorate (Sodir) open data: wellbores (exploration, development, other; with
+# entry/completion years, status, drilling operator, and the drilling facility name where given) and facilities
+# (fixed and floating production). Plus the DataService layer list so mobile drilling units can be found.
+# Licence: Norwegian Licence for Open Government Data (NLOD) 2.0, which grants the right to copy, use and distribute
+# the information provided the contributors are acknowledged (https://data.norge.no/nlod/en/2.0/).
+# Attribution wording used: "Contains data under the Norwegian licence for Open Government data (NLOD)
+# distributed by the Norwegian Offshore Directorate (Sodir)." Sodir says positional accuracy is about 0 to 300 m.
+# Saved exactly as published; every status is logged. No key.
+'on':
+  workflow_dispatch:
+
+jobs:
+  pull:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Download
+        run: |
+          set -u
+          mkdir -p out
+          UA="KAIM-Research-data-pull (info@example.com)"
+          get() { n=$(echo "$1" | sed 's#[^A-Za-z0-9]#_#g' | cut -c1-110); curl -sS -L --retry 3 -A "$UA" -o "out/$n" -w "%{http_code} %{size_download} %{content_type} $1\n" "$1" >> out/log.txt 2>&1 || echo "FAILED $1" >> out/log.txt; sleep 2; }
+          get "https://factpages.sodir.no/downloads/csv/wlbPoint.zip"
+          get "https://factpages.sodir.no/downloads/csv/fclPoint.zip"
+          get "https://factmaps.sodir.no/api/rest/services/DataService?f=json"
+          get "https://factmaps.sodir.no/api/rest/services/DataService/Data/FeatureServer?f=json"
+          get "https://factmaps.sodir.no/api/rest/services/DataService/Data/FeatureServer/layers?f=json"
+          get "https://data.norge.no/nlod/en/2.0/"
+          get "https://www.sodir.no/en/about-us/open-data/factpages-and-factmaps-technical-information/"
+          date -u > out/pulled_utc.txt
+          cat out/log.txt; du -sh out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: norway-sodir
+          path: out
 
