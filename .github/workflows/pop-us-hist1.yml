@@ -1,1 +1,42 @@
+name: pop-us-hist1
+# Pulls long U.S. national population series from the U.S. Census Bureau (no key): decennial census totals
+# (historical tables, 1790 onward) and annual and monthly national estimates 1900 to the present, as published
+# in the Census Bureau's own files. Saved exactly as published; each URL is tried and its status logged, so the
+# next step can use what exists. U.S. government work; credit "U.S. Census Bureau".
+'on':
+  workflow_dispatch:
+
+jobs:
+  pull:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Download
+        run: |
+          set -u
+          mkdir -p out
+          UA="KAIM-Research-data-pull (info@example.com)"
+          get() {
+            code=$(curl -sS -L --retry 3 -A "$UA" -o "out/$2" -w '%{http_code}' "$1" || echo 000)
+            echo "$code $(stat -c %s out/$2 2>/dev/null || echo 0) $2 $1" >> out/log.txt
+          }
+          P="https://www2.census.gov/programs-surveys/popest"
+          get "$P/tables/1900-1980/national/totals/popclockest.txt" "popclockest_1900_1980.txt"
+          get "$P/tables/1980-1990/national/totals/e8081ci.txt" "e8081ci.txt"
+          get "$P/tables/1990-2000/intercensal/national/us-est90int-07.csv" "us-est90int-07.csv"
+          get "$P/tables/2000-2010/intercensal/national/us-est00int-01.csv" "us-est00int-01.csv"
+          get "$P/tables/2010-2020/national/totals/nst-est2020.csv" "nst-est2020.csv"
+          get "$P/datasets/2020-2024/national/totals/NST-EST2024-ALLDATA.csv" "NST-EST2024-ALLDATA.csv"
+          get "$P/datasets/2020-2025/national/totals/NST-EST2025-ALLDATA.csv" "NST-EST2025-ALLDATA.csv"
+          get "https://www2.census.gov/programs-surveys/decennial/tables/time-series/historical-apportionment-data/apportionment.csv" "apportionment.csv"
+          get "https://www.census.gov/data/tables/time-series/dec/popchange-data-text.html" "popchange-data-text.html"
+          get "https://www.census.gov/library/publications/1975/compendia/hist_stats_colonial-1970.html" "historical-statistics-colonial-1970.html"
+          get "https://www.census.gov/topics/population/data.html" "population-data-page.html"
+          get "https://www.census.gov/about/policies/open-gov/open-data.html" "census-open-data-policy.html"
+          date -u > out/pulled_utc.txt
+          cat out/log.txt; du -sh out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pop-us-hist
+          path: out
 
