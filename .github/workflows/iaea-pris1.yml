@@ -1,1 +1,51 @@
+name: iaea-pris1
+# First look at IAEA PRIS (Power Reactor Information System), public pages only, no sign-in, no key.
+# Terms (IAEA Terms of Use, Copyright section): IAEA content may be "adapted, translated, copied, printed and
+# downloaded for private study, research and teaching purposes, and for use in commercial and non-commercial
+# products or services, provided that appropriate acknowledgement of the IAEA as the source is given and that the
+# IAEA's endorsement of users' views, products or services is not stated or implied in any way. Specific
+# restrictions and/or conditions may apply to specific Materials within this Site."
+# PRIS data are supplied to the IAEA by member-state data providers; the IAEA gives no warranty on accuracy.
+# This run only saves what the public pages return, as published, and logs every success and failure.
+# pris.iaea.org/pris/About.aspx now redirects to pris-stats.iaea.org ("PRIS Analytics"), a script-driven app, so
+# the run also saves its HTML and script files so the data endpoints can be read from them.
+'on':
+  workflow_dispatch:
+
+jobs:
+  pull:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Download
+        run: |
+          set -u
+          mkdir -p out
+          UA="Mozilla/5.0 (compatible; KAIM-Research-data-pull; info@example.com)"
+          get() { n=$(echo "$1" | sed 's#[^A-Za-z0-9]#_#g' | cut -c1-110); curl -sS -L --retry 3 -A "$UA" -o "out/$n" -w "%{http_code} %{size_download} $1\n" "$1" >> out/log.txt 2>&1 || echo "FAILED $1" >> out/log.txt; sleep 2; }
+          # Classic public statistics pages
+          for p in OperationalReactorsByCountry OperationalReactorsByType OperationalReactorsByRegion UnderConstructionReactorsByCountry ShutdownReactorsByCountry ShutdownReactorsByType NuclearShareofElectricityGeneration ElectricityProduction OperationalByAge ReactorsByCountry; do
+            get "https://pris.iaea.org/PRIS/WorldStatistics/$p.aspx"
+          done
+          get "https://pris.iaea.org/PRIS/CountryStatistics/CountryStatisticsLandingPage.aspx"
+          get "https://pris.iaea.org/PRIS/CountryStatistics/ReactorDetails.aspx?current=1"
+          get "https://pris.iaea.org/PRIS/home.aspx"
+          get "https://pris.iaea.org/PRIs/PRIS_poster_2024.pdf"
+          # New PRIS Analytics app: save the page, then every script and stylesheet it names
+          get "https://pris-stats.iaea.org/"
+          f="out/$(echo 'https://pris-stats.iaea.org/' | sed 's#[^A-Za-z0-9]#_#g' | cut -c1-110)"
+          grep -oE '(src|href)="[^"]+\.(js|css|json)[^"]*"' "$f" | sed -E 's/^(src|href)="//; s/"$//' | sort -u > out/assets.txt || true
+          while read -r a; do
+            case "$a" in http*) u="$a";; /*) u="https://pris-stats.iaea.org$a";; *) u="https://pris-stats.iaea.org/$a";; esac
+            get "$u"
+          done < out/assets.txt
+          get "https://pris-stats.iaea.org/robots.txt"
+          get "https://www.iaea.org/about/terms-of-use"
+          get "https://www.iaea.org/about/disclaimer"
+          date -u > out/pulled_utc.txt
+          cat out/log.txt; du -sh out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iaea-pris
+          path: out
 
