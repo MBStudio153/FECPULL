@@ -1,1 +1,91 @@
+name: state-newstart4
+# state-newstart3 downloaded the wrong captures: its list job kept the first 150 lines of a combined list, which were
+# 2002-2004 files from state.gov/documents/organization (audio stream stubs and old PDFs), not New START pages.
+# This version downloads only the 42 archived captures of the State Department page "New START Treaty Aggregate
+# Numbers of Strategic Offensive Arms" that the Internet Archive index listed (2019 to 2026), embedded below as they
+# were listed, with no selection. Three slices, 30 second limit per request, 20 minute limit per slice, files uploaded
+# even if a slice is cut short. U.S. government works; credit "U.S. Department of State".
+'on':
+  workflow_dispatch:
+
+jobs:
+  download:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        slice: [0, 1, 2]
+    steps:
+      - name: Download slice
+        env:
+          SLICE: ${{ matrix.slice }}
+        run: |
+          set -u
+          mkdir -p out/raw
+          UA="KAIM-Research-data-pull (info@example.com)"
+          cat > captures.txt <<'LIST'
+          20190702072850 https://www.state.gov/new-start-treaty-aggregate-numbers-of-strategic-offensive-arms-10/
+          20190717123029 https://www.state.gov/new-start-treaty-aggregate-numbers-of-strategic-offensive-arms/
+          20191009185949 https://www.state.gov/new-start-treaty-aggregate-numbers-of-strategic-offensive-arms-11/
+          20191206225552 https://www.state.gov/new-start-treaty-aggregate-numbers-of-strategic-offensive-arms-3/
+          20191207090055 https://www.state.gov/new-start-treaty-aggregate-numbers-of-strategic-offensive-arms-4/
+          20200101153926 https://www.state.gov/new-start-treaty-aggregate-numbers-of-strategic-offensive-arms-12/
+          20200101235547 https://www.state.gov/new-start-treaty-aggregate-numbers-of-strategic-offensive-arms-12/embed/
+          20200404150652 https://www.state.gov/new-start-treaty-aggregate-numbers-of-strategic-offensive-arms-13/
+          20200707192728 https://www.state.gov/new-start-treaty-aggregate-numbers-of-strategic-offensive-arms-14/
+          20200929084245 https://www.state.gov/new-start-treaty-aggregate-numbers-of-strategic-offensive-arms-5/
+          20201021063401 https://www.state.gov/new-start-treaty-aggregate-numbers-of-strategic-offensive-arms-8/
+          20201201180109 https://www.state.gov/new-start-treaty-aggregate-numbers-of-strategic-offensive-arms-15/
+          20210304193414 https://www.state.gov/new-start-treaty-aggregate-numbers-of-strategic-offensive-arms-of-the-united-states-and-the-russian-federation-february-2011-september-2020/
+          20210307010903 https://www.state.gov/new-start-treaty-aggregate-numbers-of-strategic-offensive-arms-of-the-united-states-and-the-russian-federation-february-2011-september-2020/embed/
+          20210712084412 https://www.state.gov/new-start-treaty-aggregate-numbers-of-strategic-offensive-arms-2/
+          20211129212252 https://www.state.gov/new-start-treaty-aggregate-numbers-of-strategic-offensive-arms/?emci=8ba2bf62-da26-ec11-981f-c896653b9208&emdi=1da30bdf-e326-ec11-981f-c896653b9208&ceid=9325799
+          20220406164003 https://www.state.gov/new-start-treaty-aggregate-numbers-of-strategic-offensive-arms-of-the-united-states-and-the-russian-federation-february-2011-march-2022/
+          20220415235925 https://www.state.gov/new-start-treaty-aggregate-numbers-of-strategic-offensive-arms-2./
+          20230129030509 https://www.state.gov/new-start-treaty-aggregate-numbers-of-strategic-offensive-arms/04-01-2020-march-nst-factsheet-public-release-of-aggregate-data_final/
+          20230129060909 https://www.state.gov/new-start-treaty-aggregate-numbers-of-strategic-offensive-arms-15/11-30-2020-factsheet-public-release-of-dis-aggregate-data/
+          20230129082500 https://www.state.gov/new-start-treaty-aggregate-numbers-of-strategic-offensive-arms-3/september-2022-nst-factsheet-copy/
+          20230206020125 https://www.state.gov/new-start-treaty-aggregate-numbers-of-strategic-offensive-arms-4/01-04-2023-factsheet-public-release-of-disaggregate-data-final/
+          20230516142610 https://www.state.gov/new-start-treaty-aggregate-numbers-of-strategic-offensive-arms-5/05-11-2023-final-may-2023-nst-data-factsheet-no-clear-page/
+          20230516142629 https://www.state.gov/new-start-treaty-aggregate-numbers-of-strategic-offensive-arms-5/embed/
+          20230529232825 https://www.state.gov/new-start-treaty-aggregate-numbers-of-strategic-offensive-arms-2/march-2022-nst-factsheet/
+          20230602123535 https://www.state.gov/new-start-treaty-aggregate-numbers-of-strategic-offensive-arms-of-the-united-states-and-the-russian-federation-february-2011-september-2020/us-aggregate-nst-numbers-03-04-2021/
+          20230602225820 https://www.state.gov/new-start-treaty-aggregate-numbers-of-strategic-offensive-arms-of-the-united-states-and-the-russian-federation-february-2011-march-2022/new-start-chart-russia/
+          20230607071251 https://www.state.gov/new-start-treaty-aggregate-numbers-of-strategic-offensive-arms-of-the-united-states-and-the-russian-federation-february-2011-september-2020/russia-aggregate-nst-numbers-03-04-2021/
+          20230608020559 https://www.state.gov/new-start-treaty-aggregate-numbers-of-strategic-offensive-arms-of-the-united-states-and-the-russian-federation-february-2011-march-2022/new-start-chart-us/
+          20230608030613 https://www.state.gov/new-start-treaty-aggregate-numbers-of-strategic-offensive-arms-of-the-united-states-and-the-russian-federation-february-2011-march-2022/march-2022-nst-aggregate-numbers-chart-factsheet/
+          20240624144013 https://www.state.gov/new-start-treaty-aggregate-numbers-of-strategic-offensive-arms/?ref=nickrroberts.com
+          20240627101728 https://www.state.gov/new-start-treaty-aggregate-numbers-of-strategic-offensive-arms-
+          20250223173305 https://www.state.gov/new-start-treaty-aggregate-numbers-of-strategic-offensive-arms-of-the-united-states-and-the-
+          20250301123826 https://www.state.gov/new-start-treaty-aggregate-numbers-of-strategic-offensive-arms-5.
+          20250309014738 https://www.state.gov/new-start-treaty-aggregate-numbers-of-strategic-offensive-arms-of-the-united-states-and-the-russian-federation-february-2011-march-2022/.6
+          20250402142401 https://www.state.gov/new-start-treaty-aggregate-numbers-of-strategic-offensive-arms-5/?emci=138da1b8-5dfd-ed11-907c-00224832eb73&emdi=ea000000-0000-0000-0000-000000000001&ceid=
+          20250413085004 https://www.state.gov/new-start-treaty-aggregate-numbers-of-strategic-offensive-arms-5/?ref=dailybrief.net
+          20250421080809 https://www.state.gov/new-start-treaty-aggregate-numbers-of-strategic-offensive-arms-5/?emci=5039161e-64f6-ed11-907c-00224832eb73&emdi=ea000000-0000-0000-0000-000000000001&ceid=
+          20250424193158 https://www.state.gov/new-start-treaty-aggregate-numbers-of-strategic-offensive-arms-5/?emci=5039161e-64f6-ed11-907c-00224832eb73&emdi=ea000000-0000-0000-0000-000000000001&ceid=%7B%7BContactsEmailID%7D%7D
+          20260607002730 https://www.state.gov/new-start-treaty-aggregate-numbers-of-strategic-offensive-arms-2/J
+          20260723125224 https://www.state.gov/new-start-treaty-aggregate-numbers-of-strategic-offensive-arms-15/%5Cu003c/a%5Cu003e;
+          20260826144926 https://www.state.gov/new-start-treaty-aggregate-numbers-of-strategic-offensive-arms/%5Cu003c/a%5Cu003e;
+          LIST
+          : > out/log.txt
+          start=$(date +%s)
+          i=0
+          while read ts url; do
+            i=$((i+1))
+            [ $((i % 3)) -eq "$SLICE" ] || continue
+            if [ $(( $(date +%s) - start )) -gt 1200 ]; then echo "time budget reached at $i" >> out/log.txt; break; fi
+            code=$(curl -sS -L --max-time 30 -A "$UA" -o "out/raw/c_${i}_${ts}" -w '%{http_code}' "https://web.archive.org/web/${ts}id_/${url}" || echo 000)
+            echo "$code $i $ts $url" >> out/log.txt
+            sleep 1
+          done < captures.txt
+          date -u > out/pulled_utc.txt
+          tar czf out/raw.tar.gz -C out raw && rm -rf out/raw
+          awk '{print $1}' out/log.txt | sort | uniq -c | head; ls -l out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: newstart4-slice${{ matrix.slice }}
+          path: out
 
