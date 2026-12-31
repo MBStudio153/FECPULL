@@ -1,1 +1,140 @@
+name: bank-fdic2
+# Banking stability inputs. Three kinds of job, all public U.S. government sources, no keys, no bank names stored.
+#   rules:    fetches the text of the Prompt Corrective Action capital rules (12 CFR 325 subpart B before 2015, 12 CFR 324
+#             subpart H from 2015) from the eCFR and the Government Publishing Office, for several years, so the
+#             capital category cutoffs in each period are taken from the rule text and cited, not from memory.
+#   failures: pulls the FDIC failed-bank list with only the date, assets, deposits, resolution type and estimated cost
+#             fields (no names or certificate numbers) and counts failures and failed assets per quarter.
+#   pull:     per-quarter bank-wide summaries from the FDIC financials API (count, sums of the raw capital fields,
+#             median and percentiles of each published ratio), five year ranges, two at a time. Counts of banks below
+#             the rule cutoffs come in the next run, once the cutoffs have been read from the rule text.
+'on':
+  workflow_dispatch:
+
+jobs:
+  rules:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Fetch rule text
+        run: |
+          mkdir -p out
+          UA="KAIM-Research-data-pull (info@example.com)"
+          : > out/log.txt
+          for d in 2017-06-01 2020-06-01 2023-06-01 $(date -u +%F); do
+            code=$(curl -sS -L --max-time 60 -A "$UA" -o "out/ecfr_324_403_$d.xml" -w '%{http_code}' "https://www.ecfr.gov/api/versioner/v1/full/$d/title-12.xml?part=324&section=324.403" || echo 000)
+            echo "$code ecfr 324.403 $d $(wc -c < out/ecfr_324_403_$d.xml 2>/dev/null)" >> out/log.txt; sleep 1
+          done
+          for y in 1995 2000 2005 2010 2014; do
+            code=$(curl -sS -L --max-time 60 -A "$UA" -o "out/gpo_325_103_$y.xml" -w '%{http_code}' "https://www.govinfo.gov/link/cfr/12/325?sectionnum=103&year=$y&link-type=xml" || echo 000)
+            echo "$code gpo 325.103 $y $(wc -c < out/gpo_325_103_$y.xml 2>/dev/null)" >> out/log.txt; sleep 1
+          done
+          for y in 2015 2018 2021; do
+            code=$(curl -sS -L --max-time 60 -A "$UA" -o "out/gpo_324_403_$y.xml" -w '%{http_code}' "https://www.govinfo.gov/link/cfr/12/324?sectionnum=403&year=$y&link-type=xml" || echo 000)
+            echo "$code gpo 324.403 $y $(wc -c < out/gpo_324_403_$y.xml 2>/dev/null)" >> out/log.txt; sleep 1
+          done
+          date -u > out/pulled_utc.txt; cat out/log.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bank-fdic2-rules
+          path: out
+
+  failures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Pull failures
+        run: |
+          mkdir -p out
+          UA="KAIM-Research-data-pull (info@example.com)"
+          : > out/log.txt
+          off=0
+          while [ $off -lt 20000 ]; do
+            code=$(curl -sS -L --max-time 90 -A "$UA" -o "out/failures_$off.json" -w '%{http_code}' "https://api.fdic.gov/banks/failures?fields=FAILDATE,FAILYR,QBFASSET,QBFDEP,COST,RESTYPE,RESTYPE1&sort_by=FAILDATE&sort_order=ASC&limit=2000&offset=$off" || echo 000)
+            echo "$code offset $off $(wc -c < out/failures_$off.json)" >> out/log.txt
+            n=$(python3 -I -c "import json,sys;d=json.load(open('out/failures_$off.json'));print(len(d['data']),d['meta']['total'])" 2>/dev/null || echo "0 0")
+            echo "rows/total $n" >> out/log.txt
+            set -- $n
+            if [ "$1" -lt 2000 ]; then break; fi
+            off=$((off+2000)); sleep 1
+          done
+          date -u > out/pulled_utc.txt; cat out/log.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bank-fdic2-failures
+          path: out
+  pull:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        range: ["1984 1992", "1993 2001", "2002 2010", "2011 2018", "2019 2026"]
+    steps:
+      - name: Pull and summarise
+        env:
+          RANGE: ${{ matrix.range }}
+        run: |
+          mkdir -p out
+          cat > pull.py <<'PY'
+          import json,os,sys,time,urllib.request,urllib.parse,statistics
+          a,z=[int(x) for x in os.environ['RANGE'].split()]
+          F='CERT,REPDTE,ASSET,EQ,INTAN,DEP,LNLSNET,RBCT1J,RWAJ,IDT1RWAJR,IDT1CER,RBCRWAJ,RBC1AAJ,EQV,LNLSDEPR'.split(',')
+          RAT=['IDT1RWAJR','IDT1CER','RBCRWAJ','RBC1AAJ','EQV','LNLSDEPR','TANGEQ']
+          SUM=['ASSET','EQ','INTAN','DEP','LNLSNET','RBCT1J','RWAJ']
+          start=time.time(); log=open('out/log.txt','w'); res={}
+          def get(url):
+              for t in range(3):
+                  try:
+                      req=urllib.request.Request(url,headers={'User-Agent':'KAIM-Research-data-pull (info@example.com)'})
+                      return json.load(urllib.request.urlopen(req,timeout=120))
+                  except Exception as e:
+                      err=str(e); time.sleep(3)
+              log.write('FAIL %s %s\n'%(url,err)); return None
+          def pct(v,p):
+              v=sorted(v); k=(len(v)-1)*p; f=int(k); c=min(f+1,len(v)-1); return v[f]+(v[c]-v[f])*(k-f)
+          def num(x):
+              try: return float(x)
+              except Exception: return None
+          for y in range(a,z+1):
+              for md in ('0331','0630','0930','1231'):
+                  if time.time()-start>2400: log.write('time budget reached at %d%s\n'%(y,md)); break
+                  rep='%d%s'%(y,md); rows=[]; off=0; total=None
+                  while True:
+                      q=urllib.parse.urlencode({'filters':'REPDTE:%s'%rep,'fields':','.join(F),'limit':10000,'offset':off,'sort_by':'CERT','sort_order':'ASC'})
+                      d=get('https://api.fdic.gov/banks/financials?'+q)
+                      if d is None: break
+                      total=d['meta']['total']; batch=[x['data'] for x in d['data']]; rows+=batch; off+=len(batch)
+                      if not batch or off>=total: break
+                      time.sleep(0.5)
+                  log.write('%s total %s got %d\n'%(rep,total,len(rows)))
+                  if not rows: continue
+                  for r in rows:
+                      e,i,s=num(r.get('EQ')),num(r.get('INTAN')),num(r.get('ASSET'))
+                      r['TANGEQ']=(e-i)/(s-i)*100 if None not in (e,i,s) and s-i>0 else None
+                  o={'n':len(rows),'total':total,'keys_present':sorted({k for r in rows for k,v in r.items() if v is not None})}
+                  for k in SUM:
+                      v=[num(r.get(k)) for r in rows]; vv=[x for x in v if x is not None]; o['sum_'+k]=sum(vv); o['n_'+k]=len(vv)
+                  both=[(num(r.get('EQ')),num(r.get('INTAN')),num(r.get('ASSET'))) for r in rows]; both=[b for b in both if None not in b]
+                  o['agg_tangible_equity_num']=sum(b[0]-b[1] for b in both); o['agg_tangible_equity_den']=sum(b[2]-b[1] for b in both); o['n_tangible']=len(both)
+                  for k in RAT:
+                      vv=[num(r.get(k)) for r in rows]; vv=[x for x in vv if x is not None]
+                      o[k]={'n':len(vv)}
+                      if vv: o[k].update({'min':min(vv),'p10':pct(vv,.1),'p25':pct(vv,.25),'median':pct(vv,.5),'p75':pct(vv,.75),'p90':pct(vv,.9),'max':max(vv)})
+                  res[rep]=o
+                  time.sleep(0.5)
+          json.dump(res,open('out/summary_%d_%d.json'%(a,z),'w'),indent=0)
+          log.write('done %d quarters\n'%len(res)); log.close()
+          PY
+          python3 pull.py
+          date -u > out/pulled_utc.txt
+          cat out/log.txt | tail -20; ls -l out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bank-fdic2-${{ strategy.job-index }}
+          path: out
 
