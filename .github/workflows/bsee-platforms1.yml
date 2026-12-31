@@ -1,1 +1,35 @@
+name: bsee-platforms1
+# Pulls offshore platform (structure) lists from the BSEE/BOEM Data Center (U.S. government, no key):
+# master lists of platforms (Gulf and Pacific), and structures removed with the method of removal
+# (applications since 1986). Saved exactly as published; failures are logged, not hidden.
+# Terms: BSEE disclaimer says information on its website "is considered public information and may be
+# distributed or copied", credit requested; BOEM: federal materials are generally public domain; the data
+# come from a working database built from documents submitted to the Federal Government (BOEM data disclaimer).
+'on':
+  workflow_dispatch:
+
+jobs:
+  pull:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Download
+        run: |
+          set -u
+          mkdir -p out
+          UA="KAIM-Research-data-pull (info@example.com)"
+          B="https://www.data.bsee.gov/Platform/Files"
+          for f in platmastfixed.zip platmastpacfixed.zip platstruremdelimit.zip platstruremfixed.zip platmastdelimit.zip platmastpacdelimit.zip; do
+            curl -sS -L --retry 3 -A "$UA" -f -o "out/$f" "$B/$f" && echo "ok $f $(stat -c %s out/$f)" >> out/log.txt || echo "FAILED $f" >> out/log.txt
+          done
+          for u in "https://www.data.bsee.gov/Main/Platform.aspx" "https://www.bsee.gov/what-we-do/environmental-focuses/decommissioning/decommissioning-statistics" "https://www.boem.gov/Data-Disclaimer/" "https://bsee.gov/node/14532" "https://webarchive.library.unt.edu/web/20120915213533/http://www.boemre.gov/stats/PDFs/OCSPlatformActivity.pdf"; do
+            n=$(echo "$u" | sed 's#[^A-Za-z0-9]#_#g' | cut -c1-90)
+            curl -sS -L --retry 3 -A "$UA" -o "out/page_$n" "$u" && echo "ok $u $(stat -c %s out/page_$n)" >> out/log.txt || echo "FAILED $u" >> out/log.txt
+          done
+          date -u > out/pulled_utc.txt
+          cat out/log.txt; du -sh out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bsee-platforms
+          path: out
 
