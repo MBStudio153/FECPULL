@@ -1,1 +1,37 @@
+name: bsee-platforms2
+# Second BSEE/BOEM Data Center pull (U.S. government, public, no key). The first run gave the platform master list
+# (no installation dates in it) and the structures-removed list (removal dates 1986 onward). This run adds the files
+# expected to carry installation: Platform Structures, Platform Application and Approvals, Platform Locations, and the
+# Rig ID List (name and type of rigs), plus the record-layout pages for each so the fields can be read exactly.
+# Terms: BSEE: information on its website "is considered public information and may be distributed or copied",
+# appropriate credit requested. BOEM Data Disclaimer: data are from a working database built from documents submitted
+# to the Federal Government; see https://www.boem.gov/Data-Disclaimer/. Saved as published; failures logged.
+'on':
+  workflow_dispatch:
+
+jobs:
+  pull:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Download
+        run: |
+          set -u
+          mkdir -p out
+          UA="Mozilla/5.0 (compatible; KAIM-Research-data-pull; info@example.com)"
+          B="https://www.data.bsee.gov"
+          get() { n=$(echo "$1" | sed 's#[^A-Za-z0-9]#_#g' | cut -c1-110); curl -sS -L --retry 3 -A "$UA" -o "out/$n" -w "%{http_code} %{size_download} %{content_type} $1\n" "$1" >> out/log.txt 2>&1 || echo "FAILED $1" >> out/log.txt; sleep 2; }
+          for f in platstrufixed platlocfixed platformapprovalsfixed platformapprovalsdelimit rigidlistfixed rigidlistdelimit; do
+            get "$B/Platform/Files/$f.zip"
+          done
+          for p in platformMasters platformStructures platformLocations platformAppAppr platformStrucRem rigIDList; do
+            get "$B/Main/HtmlPage.aspx?page=$p"
+          done
+          get "$B/Platform/Files/Platform-Applications-and-Approvals.pdf"
+          date -u > out/pulled_utc.txt
+          cat out/log.txt; du -sh out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bsee-platforms2
+          path: out
 
