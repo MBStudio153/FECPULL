@@ -1,1 +1,52 @@
+name: iaea-pris4
+# Follow-up to iaea-pris3 to close a gap measured against the IAEA's own published totals: the PRIS data service
+# reports 76 reactors under construction, the unit records returned for ids 1 to 1500 give 59 (China 23 of 36,
+# Korea 2 of 4, Egypt 3 of 4, Canada 0 of 1). This pulls (a) the full unit list for those four countries with
+# reactor/reactors-by-code, and (b) ids 1501 to 2500, in case newer units carry higher ids. Saved exactly as
+# published; ids that do not exist return 404 and are logged.
+# Terms (IAEA Terms of Use, Copyright): use, including commercial, with acknowledgement of the IAEA as the source
+# and no stated or implied IAEA endorsement; PRIS data come from member-state data providers; no IAEA warranty.
+'on':
+  workflow_dispatch:
+
+jobs:
+  pull:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      max-parallel: 2
+      matrix:
+        job: ["bycode", "ids 1501 2000", "ids 2001 2500"]
+    steps:
+      - name: Download
+        run: |
+          set -u
+          mkdir -p out/raw
+          UA="Mozilla/5.0 (compatible; KAIM-Research-data-pull; info@example.com)"
+          : > out/log.txt
+          read KIND A B <<< "${{ matrix.job }}"
+          if [ "$KIND" = "bycode" ]; then
+            for cc in cn eg kr ca de; do
+              code=$(curl -sS -L --retry 2 -A "$UA" -H "Accept: application/json" -o "out/raw/bycode_$cc.json" -w "%{http_code}" "https://pris-stats.iaea.org/reactor/reactors-by-code/$cc" 2>/dev/null || echo "ERR")
+              echo "$code bycode $cc" >> out/log.txt
+              sleep 1
+            done
+          else
+            for i in $(seq $A $B); do
+              code=$(curl -sS -L --retry 2 -A "$UA" -H "Accept: application/json" -o "out/raw/reactor_$i.json" -w "%{http_code}" "https://pris-stats.iaea.org/reactor/reactor-by-id/$i" 2>/dev/null || echo "ERR")
+              echo "$code $i" >> out/log.txt
+              if [ "$code" != "200" ]; then rm -f "out/raw/reactor_$i.json"; fi
+              sleep 0.5
+            done
+          fi
+          date -u > out/pulled_utc.txt
+          tar czf out/raw_$(echo '${{ matrix.job }}' | tr ' ' '-').tar.gz -C out raw && rm -rf out/raw
+          awk '{print $1}' out/log.txt | sort | uniq -c
+          ls -l out
+      - name: Name artifact
+        run: echo "NAME=pris4-$(echo '${{ matrix.job }}' | tr ' ' '-')" >> $GITHUB_ENV
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.NAME }}
+          path: out
 
