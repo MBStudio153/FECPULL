@@ -1,1 +1,47 @@
+name: pop-census-idb3
+# Full per-year pull of the U.S. Census Bureau International Database (IDB), 5year dataset (one row per country or
+# area per year, both sexes, all ages), years 1950 to 2100, from the request form proved by pop-census-idb2.
+# Three small jobs by year range (1950-1999, 2000-2049, 2050-2100), two run at a time. IDB years after the
+# current year are Census Bureau projections; the pull saves every year as published and the index rows will use
+# only the years up to the latest estimate year. U.S. government work; credit "U.S. Census Bureau, International
+# Database". The CENSUS_API_KEY secret is used and replaced with KEY in every saved URL and file, and the run
+# checks for a key leak.
+'on':
+  workflow_dispatch:
+
+jobs:
+  pull:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        range: ["1950 1999", "2000 2049", "2050 2100"]
+    steps:
+      - name: Pull
+        env:
+          CENSUS_API_KEY: ${{ secrets.CENSUS_API_KEY }}
+          RANGE: ${{ matrix.range }}
+        run: |
+          set -u
+          mkdir -p out
+          UA="KAIM-Research-data-pull (info@example.com)"
+          set -- $RANGE
+          A=$1; Z=$2
+          V="NAME,GENC,POP,GR,E0,CDR,CBR,TFR,IMR,NATINCR,NIM,BIRTHS,DEATHS,MEDAGE,POP_DENS,AREA_KM2"
+          for y in $(seq $A $Z); do
+            u="https://api.census.gov/data/timeseries/idb/5year?get=${V}&for=genc+standard+countries+and+areas:*&YR=${y}"
+            code=$(curl -sS -L --retry 3 -A "$UA" -o "out/idb5_${y}.json" -w '%{http_code}' "${u}&key=${CENSUS_API_KEY}" || echo 000)
+            sed -i "s/${CENSUS_API_KEY}/KEY/g" "out/idb5_${y}.json"
+            echo "$code $(stat -c %s out/idb5_${y}.json) idb5_${y}.json ${u}&key=KEY" >> out/log.txt
+            sleep 1
+          done
+          grep -r "${CENSUS_API_KEY}" out && echo "KEY LEAK" || echo "no key in output"
+          date -u > out/pulled_utc.txt
+          awk '{print $1}' out/log.txt | sort | uniq -c; du -sh out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pop-census-idb3-${{ strategy.job-index }}
+          path: out
 
