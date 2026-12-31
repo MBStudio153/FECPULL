@@ -1,1 +1,50 @@
+name: pop-census-idb1
+# Pulls the U.S. Census Bureau International Database (IDB) midyear population for every country and area,
+# one request per year, 1950 to 2100 (years after the latest estimate are Census projections and are kept as
+# published). U.S. government work; credit "U.S. Census Bureau, International Database". Uses the repo secret
+# CENSUS_API_KEY; the key is replaced with KEY in every saved URL and log line.
+# Two year groups run two at a time.
+'on':
+  workflow_dispatch:
+
+jobs:
+  pull:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      max-parallel: 2
+      fail-fast: false
+      matrix:
+        group:
+          - name: y1950-2025
+            from: 1950
+            to: 2025
+          - name: y2026-2100
+            from: 2026
+            to: 2100
+    steps:
+      - name: Download
+        env:
+          CENSUS_API_KEY: ${{ secrets.CENSUS_API_KEY }}
+        run: |
+          set -u
+          mkdir -p out
+          UA="KAIM-Research-data-pull (info@example.com)"
+          for y in $(seq ${{ matrix.group.from }} ${{ matrix.group.to }}); do
+            u="https://api.census.gov/data/timeseries/idb/1year?get=NAME,GENC,POP&YR=${y}&key=${CENSUS_API_KEY}"
+            code=$(curl -sS -L --retry 3 -A "$UA" -o "out/idb_${y}.json" -w '%{http_code}' "$u" || echo 000)
+            sed -i "s/${CENSUS_API_KEY}/KEY/g" "out/idb_${y}.json"
+            echo "$code $(stat -c %s out/idb_${y}.json 2>/dev/null || echo 0) idb_${y}.json https://api.census.gov/data/timeseries/idb/1year?get=NAME,GENC,POP&YR=${y}&key=KEY" >> out/log.txt
+          done
+          for u in "https://www.census.gov/programs-surveys/international-programs/about/idb.html" "https://api.census.gov/data/timeseries/idb/1year/variables.json" "https://www.census.gov/data/developers/about/terms-of-service.html"; do
+            n=$(echo "$u" | sed 's#[^A-Za-z0-9]#_#g' | cut -c1-90)
+            curl -sS -L --retry 3 -A "$UA" -o "out/page_$n" "$u" && echo "ok $u" >> out/log.txt || echo "FAILED $u" >> out/log.txt
+          done
+          date -u > out/pulled_utc.txt
+          grep -c KEY out/log.txt || true; grep -r "${CENSUS_API_KEY}" out && echo "KEY LEAK" || echo "no key in output"
+          head -3 out/log.txt; du -sh out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pop-census-idb-${{ matrix.group.name }}
+          path: out
 
