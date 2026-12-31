@@ -1,1 +1,54 @@
+name: pop-census-idb2
+# Fix for pop-census-idb1: the IDB API returned "missing 'for' argument" for every year (all 151 requests). This
+# probe tries the corrected request forms for one year (2025) and one early year (1950), on both the 1year and 5year
+# IDB datasets, with and without AGE and SEX filters, and saves each response, so the full per-year pull can be
+# written from the form that returns country totals. It also saves the variable lists and geography lists of both
+# datasets. U.S. government work; credit "U.S. Census Bureau, International Database". The CENSUS_API_KEY
+# secret is used and replaced with KEY in every saved URL and file.
+'on':
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Probe
+        env:
+          CENSUS_API_KEY: ${{ secrets.CENSUS_API_KEY }}
+        run: |
+          set -u
+          mkdir -p out
+          UA="KAIM-Research-data-pull (info@example.com)"
+          F="for=genc+standard+countries+and+areas:*"
+          B="https://api.census.gov/data/timeseries/idb"
+          n=0
+          try() {
+            n=$((n+1))
+            code=$(curl -sS -L --retry 2 -A "$UA" -o "out/p$n.json" -w '%{http_code}' "$1&key=${CENSUS_API_KEY}" || echo 000)
+            sed -i "s/${CENSUS_API_KEY}/KEY/g" "out/p$n.json"
+            echo "$code $(stat -c %s out/p$n.json) p$n.json $1&key=KEY" >> out/log.txt
+            sleep 1
+          }
+          for y in 2025 1950; do
+            try "$B/1year?get=NAME,GENC,POP&$F&YR=$y"
+            try "$B/1year?get=NAME,GENC,POP&$F&YR=$y&SEX=0"
+            try "$B/1year?get=NAME,GENC,POP&$F&YR=$y&SEX=0&AGE=0"
+            try "$B/1year?get=NAME,GENC,POP,AGE,SEX&$F&YR=$y&SEX=0&AGE=100"
+            try "$B/5year?get=NAME,GENC,POP&$F&YR=$y"
+            try "$B/5year?get=NAME,GENC,POP&$F&YR=$y&SEX=0"
+            try "$B/1year?get=NAME,GENC,POP&for=us:*&YR=$y"
+            try "$B/1year?get=NAME,GENC,POP&for=genc+standard+countries+and+areas:US&YR=$y&SEX=0"
+          done
+          for p in 1year/variables.json 5year/variables.json 1year/geography.json 5year/geography.json 1year/examples.json 5year/examples.json; do
+            n2=$(echo "$p" | tr '/' '_')
+            curl -sS -L --retry 2 -A "$UA" -o "out/$n2" "$B/$p" && echo "ok $p" >> out/log.txt || echo "FAILED $p" >> out/log.txt
+          done
+          grep -r "${CENSUS_API_KEY}" out && echo "KEY LEAK" || echo "no key in output"
+          date -u > out/pulled_utc.txt
+          cat out/log.txt; du -sh out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pop-census-idb2
+          path: out
 
