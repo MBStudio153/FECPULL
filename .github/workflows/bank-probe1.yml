@@ -1,1 +1,50 @@
+name: bank-probe1
+# Probe for the bank indicators from the OFR monitor's primary sources (bank regulators' public filings).
+# Saves, exactly as returned: the FDIC BankFind API description (swagger.yaml) and docs page, a one-record
+# sample of the FDIC financials endpoint (all Call Report variable names), a sample of the FDIC summary
+# (aggregate) endpoint, the FDIC bank data guide pages, the FFIEC NIC Financial Data Download page (holding
+# company FR Y-9C bulk files), the FFIEC CDR bulk download page (Call Report bulk files), and the Federal Reserve
+# FR Y-9C report page. Nothing is scored from this run; it is to read the real data layouts and terms.
+# No API key is needed for the FDIC API. Credit "Federal Deposit Insurance Corporation" and "Federal Reserve
+# Board / FFIEC" when the data are used.
+'on':
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Probe
+        run: |
+          set -u
+          mkdir -p out
+          UA="KAIM-Research-data-pull (info@example.com)"
+          n=0
+          get() {
+            n=$((n+1))
+            code=$(curl -sS -L --retry 2 -A "$UA" -o "out/f$n" -w '%{http_code}' "$1" || echo 000)
+            echo "$code $(stat -c %s out/f$n) f$n $1" >> out/log.txt
+            sleep 1
+          }
+          get "https://api.fdic.gov/banks/docs/swagger.yaml"
+          get "https://api.fdic.gov/banks/docs/"
+          get "https://api.fdic.gov/banks/financials?limit=1&sort_by=REPDTE&sort_order=DESC"
+          get "https://api.fdic.gov/banks/financials?limit=3&filters=CERT%3A3511&sort_by=REPDTE&sort_order=DESC"
+          get "https://api.fdic.gov/banks/summary?limit=5"
+          get "https://api.fdic.gov/banks/summary?limit=5&filters=YEAR%3A2024"
+          get "https://api.fdic.gov/banks/history?limit=1"
+          get "https://www.fdic.gov/bank-data-guide/data-downloads"
+          get "https://www.fdic.gov/bank-data-guide/quick-reference-table"
+          get "https://www.ffiec.gov/npw/FinancialReport/FinancialDataDownload"
+          get "https://cdr.ffiec.gov/public/pws/downloadbulkdata.aspx"
+          get "https://www.federalreserve.gov/apps/reportingforms/Report/Index/FR_Y-9C"
+          get "https://www.ffiec.gov/npw/Help/FinancialReports"
+          get "https://www.fdic.gov/quarterly-banking-profile/additional-resources"
+          date -u > out/pulled_utc.txt
+          cat out/log.txt; du -sh out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bank-probe1
+          path: out
 
