@@ -1,1 +1,41 @@
+name: eia-total1
+# Pulls EIA's Total Energy (Monthly Energy Review) bulk file through EIA's public bulk download facility (no API key),
+# plus the bulk manifest, so the U.S. annual series can be read exactly as published:
+# crude oil and natural gas wells drilled (Table 5.2, from 1949), crude oil production, petroleum and total electricity net
+# generation by source (all annual, back to 1949 or earlier).
+# EIA terms (eia.gov/about/copyrights_reuse.php): U.S. government publications are in the public domain; data may be used and
+# distributed; acknowledge as "Source: U.S. Energy Information Administration (<date>)". Licensed or contributed material is excluded.
+# Saved as published; failures logged. The file is gzip-split in 8 MB parts if larger than 9 MB.
+'on':
+  workflow_dispatch:
+
+jobs:
+  pull:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Download
+        run: |
+          set -u
+          mkdir -p out/small out/parts
+          UA="KAIM-Research-data-pull (info@example.com)"
+          curl -sS -L --retry 3 -A "$UA" -o out/small/manifest.txt "http://api.eia.gov/bulk/manifest.txt" || echo "manifest failed" > out/small/FAILED_manifest.txt
+          for n in TOTAL; do
+            curl -sS -L --retry 3 -A "$UA" -o "raw_$n.zip" -w "%{http_code} %{size_download} $n\n" "https://api.eia.gov/bulk/$n.zip" >> out/small/log.txt || echo "FAILED $n" >> out/small/log.txt
+          done
+          grep -o '"TOTAL[^"]*"' out/small/manifest.txt | head -5 >> out/small/log.txt || true
+          for f in https://www.eia.gov/about/copyrights_reuse.php https://www.eia.gov/totalenergy/data/monthly/pdf/sec5_5.pdf; do
+            n=$(echo "$f" | sed 's#[^A-Za-z0-9]#_#g' | cut -c1-90)
+            curl -sS -L --retry 3 -A "$UA" -o "out/small/$n" -w "%{http_code} %{size_download} $f\n" "$f" >> out/small/log.txt || echo "FAILED $f" >> out/small/log.txt
+          done
+          date -u > out/small/pulled_utc.txt
+          cat out/small/log.txt; ls -l raw_*.zip || true
+          if [ -f raw_TOTAL.zip ]; then split -b 8M -d -a 2 raw_TOTAL.zip out/parts/TOTAL.zip.part_; echo "Rejoin: cat TOTAL.zip.part_* > TOTAL.zip" > out/small/HOW_TO_REJOIN.txt; fi
+          i=0; for p in out/parts/*; do [ -f "$p" ] || continue; i=$((i+1)); mkdir -p "out/part$i"; mv "$p" "out/part$i/"; done
+      - uses: actions/upload-artifact@v4
+        with: {name: eia-total-small, path: out/small}
+      - uses: actions/upload-artifact@v4
+        with: {name: eia-total-part1, path: out/part1, if-no-files-found: ignore}
+      - uses: actions/upload-artifact@v4
+        with: {name: eia-total-part2, path: out/part2, if-no-files-found: ignore}
 
