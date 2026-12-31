@@ -1,1 +1,71 @@
+name: usgs-ammonia1
+# Pulls USGS Mineral Commodity Summaries, Nitrogen (Fixed)-Ammonia, one PDF per year (U.S. government, no key).
+# Each PDF carries the "Domestic Production and Use" line (companies and plants) and the salient statistics
+# (production, imports, exports, consumption, stocks, capacity) and world production by country.
+# Saved exactly as published, plus a text copy made with pdftotext; failures are logged, not hidden.
+# Terms: USGS publications and data are U.S. government works; credit "U.S. Geological Survey" requested.
+# Two groups of years run two at a time. Years before 2011 come from the web archive copies of the
+# USGS minerals site (URLs that came up in search); each is tried and its status logged.
+'on':
+  workflow_dispatch:
+
+jobs:
+  pull:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      max-parallel: 2
+      fail-fast: false
+      matrix:
+        group:
+          - name: recent
+            years: "2011 2012 2013 2014 2015 2016 2017 2018 2019 2020 2021 2022 2023 2024 2025 2026"
+          - name: archive
+            years: "1996 1997 1998 1999 2000 2001 2002 2003 2004 2005 2006 2007 2008 2009 2010"
+    steps:
+      - name: Download
+        run: |
+          set -u
+          mkdir -p out
+          UA="KAIM-Research-data-pull (info@example.com)"
+          get() {
+            # $1 = url, $2 = output name
+            code=$(curl -sS -L --retry 3 -A "$UA" -o "out/$2" -w '%{http_code}' "$1" || echo 000)
+            echo "$code $(stat -c %s out/$2 2>/dev/null || echo 0) $2 $1" >> out/log.txt
+          }
+          if [ "${{ matrix.group.name }}" = "recent" ]; then
+            for y in ${{ matrix.group.years }}; do
+              get "https://pubs.usgs.gov/periodicals/mcs${y}/mcs${y}-nitrogen.pdf" "mcs${y}-nitrogen.pdf"
+            done
+          else
+            A="https://webarchive.library.unt.edu/web/20130217195941/http:/minerals.usgs.gov/minerals/pubs/commodity/nitrogen"
+            for y in ${{ matrix.group.years }}; do
+              yy=$(echo $y | cut -c3-4)
+              get "$A/4803${yy}.pdf" "archive_4803${yy}.pdf"
+              get "$A/nitromcs${yy}.pdf" "archive_nitromcs${yy}.pdf"
+              get "$A/nitromyb${yy}.pdf" "archive_nitromyb${yy}.pdf"
+            done
+            # historical statistics worksheet (Data Series 140), U.S. and world ammonia production
+            get "https://webarchive.library.unt.edu/web/20130215231700/http:/minerals.usgs.gov/ds/2005/140/ds140-nitro.pdf" "ds140-nitro.pdf"
+            get "https://webarchive.library.unt.edu/web/20081104215820/http:/minerals.usgs.gov/ds/2005/140/nitrogen.pdf" "ds140-nitrogen-worksheet.pdf"
+            get "https://pubs.usgs.gov/ds/140/" "ds140-index.html"
+            get "https://www.usgs.gov/centers/national-minerals-information-center/nitrogen-statistics-and-information" "nmic-nitrogen-page.html"
+            get "https://catalog.data.gov/dataset/mineral-commodity-summaries-2025-nitrogen-fixed-ammonia-data-release" "datagov-mcs2025-nitrogen.html"
+            get "https://www.sciencebase.gov/catalog/items?q=Mineral+Commodity+Summaries+NITROGEN+AMMONIA+Data+Release&format=json&max=50" "sciencebase-search.json"
+          fi
+          # drop files that are not PDFs (error pages) from the text step, but keep them for the record
+          for f in out/*.pdf; do
+            [ -f "$f" ] || continue
+            if head -c 5 "$f" | grep -q '%PDF'; then
+              pdftotext -layout "$f" "${f%.pdf}.txt" || echo "pdftotext failed $f" >> out/log.txt
+            else
+              echo "not a PDF: $f" >> out/log.txt
+            fi
+          done
+          date -u > out/pulled_utc.txt
+          cat out/log.txt; du -sh out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: usgs-ammonia-${{ matrix.group.name }}
+          path: out
 
