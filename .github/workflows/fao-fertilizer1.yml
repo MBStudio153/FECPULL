@@ -1,1 +1,45 @@
+name: fao-fertilizer1
+# Pulls FAOSTAT "Fertilizers by Nutrient" (production, trade and agricultural use of nitrogen, phosphate and
+# potash by country, 1961 to 2023) from the FAOSTAT bulk download service (no key), with its README and the
+# FAO database terms page, so the licence text is kept with the data. Saved exactly as published.
+# Credit: "Food and Agriculture Organization of the United Nations, FAOSTAT, Land, Inputs and Sustainability:
+# Fertilizers by Nutrient." Failures are logged, not hidden.
+'on':
+  workflow_dispatch:
+
+jobs:
+  pull:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Download
+        run: |
+          set -u
+          mkdir -p out
+          UA="KAIM-Research-data-pull (info@example.com)"
+          get() {
+            code=$(curl -sS -L --retry 3 -A "$UA" -o "out/$2" -w '%{http_code}' "$1" || echo 000)
+            echo "$code $(stat -c %s out/$2 2>/dev/null || echo 0) $2 $1" >> out/log.txt
+          }
+          B="https://bulks-faostat.fao.org/production"
+          get "$B/Inputs_FertilizersNutrient_E_All_Data_(Normalized).zip" "Inputs_FertilizersNutrient_E_All_Data_Normalized.zip"
+          get "$B/Inputs_FertilizersNutrient_E_All_Data.zip" "Inputs_FertilizersNutrient_E_All_Data.zip"
+          get "$B/Inputs_FertilizersProduct_E_All_Data_(Normalized).zip" "Inputs_FertilizersProduct_E_All_Data_Normalized.zip"
+          get "https://files-faostat.fao.org/production/RFN/RFN_EN_README.pdf" "RFN_EN_README.pdf"
+          get "https://www.fao.org/contact-us/terms/db-terms-of-use/en/" "fao-db-terms-of-use.html"
+          get "https://www.fao.org/faostat/en/#data/RFN" "faostat-RFN-page.html"
+          for z in out/*.zip; do
+            [ -f "$z" ] || continue
+            if unzip -tq "$z" >/dev/null 2>&1; then
+              d="${z%.zip}"; mkdir -p "$d"; unzip -oq "$z" -d "$d"; echo "unzipped $z" >> out/log.txt
+            else
+              echo "not a zip: $z" >> out/log.txt
+            fi
+          done
+          date -u > out/pulled_utc.txt
+          cat out/log.txt; du -sh out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fao-fertilizer
+          path: out
 
