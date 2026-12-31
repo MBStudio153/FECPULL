@@ -1,1 +1,57 @@
+name: pop-us-hist2
+# Follow-up to pop-us-hist1. That run returned 1900 to 1999 annual national estimates, the 1990 to 2000 and 2000 to
+# 2010 intercensal tables, and the Census population-change page; the 2010 to 2025 national files and the decennial
+# totals returned 404. This run tries the corrected addresses: national totals datasets for 2010 to 2019 and 2020
+# to the latest vintage, the Census API national population estimates, the 2020 apportionment files named on the
+# Census population-change page (apportionment.csv and population-change-data-table.xlsx, 1910 to 2020), and
+# the Census historical-statistics pages for the 1790 to 1900 decennial totals. Saved exactly as published; each URL
+# is tried and its status logged. U.S. government works; credit "U.S. Census Bureau".
+'on':
+  workflow_dispatch:
+
+jobs:
+  pull:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Download
+        env:
+          CENSUS_API_KEY: ${{ secrets.CENSUS_API_KEY }}
+        run: |
+          set -u
+          mkdir -p out
+          UA="KAIM-Research-data-pull (info@example.com)"
+          get() {
+            code=$(curl -sS -L --retry 3 -A "$UA" -o "out/$2" -w '%{http_code}' "$1" || echo 000)
+            echo "$code $(stat -c %s out/$2 2>/dev/null || echo 0) $2 $1" >> out/log.txt
+          }
+          P="https://www2.census.gov/programs-surveys/popest"
+          D="https://www2.census.gov/programs-surveys/decennial"
+          get "$P/datasets/2010-2019/national/totals/nst-est2019-alldata.csv" "nst-est2019-alldata.csv"
+          get "$P/datasets/2020-2025/national/totals/NST-EST2025-ALLDATA.csv" "NST-EST2025-ALLDATA.csv"
+          get "$P/datasets/2020-2024/national/totals/NST-EST2024-ALLDATA.csv" "NST-EST2024-ALLDATA.csv"
+          get "$P/datasets/2020-2023/national/totals/NST-EST2023-ALLDATA.csv" "NST-EST2023-ALLDATA.csv"
+          get "$P/datasets/2020-2022/national/totals/NST-EST2022-ALLDATA.csv" "NST-EST2022-ALLDATA.csv"
+          get "$P/tables/2010-2019/national/totals/nst-est2019-01.xlsx" "nst-est2019-01.xlsx"
+          get "$P/tables/2020-2024/national/totals/NST-EST2024-POPCHG2020-2024.csv" "NST-EST2024-POPCHG.csv"
+          get "$D/2020/data/apportionment/apportionment.csv" "apportionment-2020.csv"
+          get "$D/2020/data/apportionment/population-change-data-table.xlsx" "population-change-data-table.xlsx"
+          get "$D/tables/time-series/historical-apportionment-data/apportionment.csv" "apportionment-historical.csv"
+          for y in 2019 2023 2024 2025; do
+            u="https://api.census.gov/data/${y}/pep/population?get=NAME,POP,DATE_CODE,DATE_DESC&for=us:1&key=${CENSUS_API_KEY}"
+            code=$(curl -sS -L --retry 2 -A "$UA" -o "out/api_pep_${y}.json" -w '%{http_code}' "$u" || echo 000)
+            sed -i "s/${CENSUS_API_KEY}/KEY/g" "out/api_pep_${y}.json"
+            echo "$code $(stat -c %s out/api_pep_${y}.json) api_pep_${y}.json https://api.census.gov/data/${y}/pep/population?get=NAME,POP,DATE_CODE,DATE_DESC&for=us:1&key=KEY" >> out/log.txt
+          done
+          for u in "https://www.census.gov/library/publications/1975/compendia/hist_stats_colonial-1970.html" "https://www.census.gov/library/publications/1999/compendia/statab/119ed.html" "https://www.census.gov/library/visualizations/interactive/us-population-historical-data.html" "https://www2.census.gov/library/publications/1975/compendia/hist_stats_colonial-1970/hist_stats_colonial-1970p1-chA.pdf" "https://www2.census.gov/library/publications/1975/compendia/hist_stats_colonial-1970/hist_stats_colonial-1970p1-chA.pdf" "https://www2.census.gov/programs-surveys/decennial/tables/time-series/popchange/popchange-data-text.html"; do
+            n=$(echo "$u" | sed 's#[^A-Za-z0-9]#_#g' | cut -c1-90)
+            get "$u" "page_$n"
+          done
+          grep -r "${CENSUS_API_KEY}" out && echo "KEY LEAK" || echo "no key in output"
+          date -u > out/pulled_utc.txt
+          cat out/log.txt; du -sh out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pop-us-hist2
+          path: out
 
