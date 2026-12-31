@@ -1,1 +1,207 @@
+name: bank-fdic3
+# Bank quarterly counts by capital category, with transitions, and bank-wide ratio summaries, from the FDIC BankFind
+# Suite financials API (U.S. government work, no key). Replaces the summary part of bank-fdic2, so the missing
+# bank-fdic2 pull for 2002-2010 is not needed once these run.
+# Category cutoffs are those of the Prompt Corrective Action rule text fetched in bank-fdic2-rules:
+#   12 CFR 325.103 (2000 to 2014 editions, identical apart from CAMEL/CAMELS wording): total risk-based, Tier 1 risk-based
+#   and leverage ratios; 12 CFR 324.403 (2015 onward editions): adds the common equity Tier 1 ratio and raises the Tier 1
+#   risk-based cutoffs. Critically undercapitalized in both: tangible equity to total assets of 2.0 percent or less,
+#   computed here per bank as (equity minus intangibles) over (assets minus intangibles).
+# Not observable in the data and therefore not applied: the CAMEL 1 leverage allowance, written agreements or orders,
+# and the supplementary leverage ratio. 1993 to 1999 uses the 2000 text (earlier editions not yet fetched, flagged in the
+# output). Banks reporting 0 on a required ratio without the community bank leverage flag are counted in their own
+# group, not in any category. No names or certificate numbers are saved: identifiers are held in memory only to compare
+# consecutive quarters, and only counts and asset totals are written out.
+# Job rules2 fetches earlier rule editions (1996 to 1999) and the community bank leverage ratio rule.
+'on':
+  workflow_dispatch:
+
+jobs:
+  rules2:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Fetch rule text
+        run: |
+          mkdir -p out
+          UA="KAIM-Research-data-pull (info@example.com)"
+          : > out/log.txt
+          for y in 1996 1997 1998 1999; do
+            code=$(curl -sS -L --max-time 60 -A "$UA" -o "out/gpo_325_103_$y.xml" -w '%{http_code}' "https://www.govinfo.gov/link/cfr/12/325?sectionnum=103&year=$y&link-type=xml" || echo 000)
+            echo "$code gpo 325.103 $y $(wc -c < out/gpo_325_103_$y.xml 2>/dev/null)" >> out/log.txt; sleep 1
+          done
+          for y in 2019 2020 2022 2024; do
+            code=$(curl -sS -L --max-time 60 -A "$UA" -o "out/gpo_324_403_$y.xml" -w '%{http_code}' "https://www.govinfo.gov/link/cfr/12/324?sectionnum=403&year=$y&link-type=xml" || echo 000)
+            echo "$code gpo 324.403 $y $(wc -c < out/gpo_324_403_$y.xml 2>/dev/null)" >> out/log.txt; sleep 1
+          done
+          for y in 2020 2021 2024; do
+            code=$(curl -sS -L --max-time 60 -A "$UA" -o "out/gpo_324_12_$y.xml" -w '%{http_code}' "https://www.govinfo.gov/link/cfr/12/324?sectionnum=12&year=$y&link-type=xml" || echo 000)
+            echo "$code gpo 324.12 $y $(wc -c < out/gpo_324_12_$y.xml 2>/dev/null)" >> out/log.txt; sleep 1
+          done
+          date -u > out/pulled_utc.txt; cat out/log.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bank-fdic3-rules2
+          path: out
+
+  pull:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        range: ["1984 1992", "1993 2001", "2002 2010", "2011 2018", "2019 2026"]
+    steps:
+      - name: Pull and classify
+        env:
+          RANGE: ${{ matrix.range }}
+        run: |
+          mkdir -p out
+          cat > pull.py <<'PY'
+          import json,os,time,urllib.request,urllib.parse
+          a,z=[int(x) for x in os.environ['RANGE'].split()]
+          FIELDS='CERT,REPDTE,ASSET,EQ,INTAN,DEP,LNLSNET,RBCT1J,RWAJ,IDT1RWAJR,IDT1CER,RBCRWAJ,RBC1AAJ,EQV,LNLSDEPR,CBLRIND'
+          RATIOS=['RBCRWAJ','IDT1RWAJR','IDT1CER','RBC1AAJ','LNLSDEPR','EQV']
+          CAPR=('RBCRWAJ','IDT1RWAJR','IDT1CER','RBC1AAJ')   # zero means not reported; percentiles use positive values only
+          CATS=['well','adequate','under','sig_under','critical']
+          start=time.time(); log=open('out/log.txt','w'); res={}
+          def get(url):
+              err=''
+              for t in range(3):
+                  try:
+                      req=urllib.request.Request(url,headers={'User-Agent':'KAIM-Research-data-pull (info@example.com)'})
+                      return json.load(urllib.request.urlopen(req,timeout=120))
+                  except Exception as e:
+                      err=str(e); time.sleep(3)
+              log.write('FAIL %s %s\n'%(url,err)); log.flush(); return None
+          def num(x):
+              try:
+                  return float(x)
+              except Exception:
+                  return None
+          def pct(v,p):
+              v=sorted(v); k=(len(v)-1)*p; f=int(k); c=min(f+1,len(v)-1); return v[f]+(v[c]-v[f])*(k-f)
+          def quarter(rep):
+              rows=[]; off=0; total=None
+              while True:
+                  q=urllib.parse.urlencode({'filters':'REPDTE:%s'%rep,'fields':FIELDS,'limit':10000,'offset':off,'sort_by':'CERT','sort_order':'ASC'})
+                  d=get('https://api.fdic.gov/banks/financials?'+q)
+                  if d is None: return None,total
+                  total=d['meta']['total']; batch=[x['data'] for x in d['data']]; rows+=batch; off+=len(batch)
+                  if not batch or off>=total: break
+                  time.sleep(0.5)
+              return rows,total
+          def regime(rep):
+              if rep<'19930101': return 'none'
+              if rep<'20000101': return 'A_text_1993_1999_not_fetched'
+              if rep<'20150101': return 'A'
+              return 'B'
+          def classify(r,rep):
+              """Category by the Prompt Corrective Action text (12 CFR 325.103 for A, 12 CFR 324.403 for B).
+              Returns (category or None, group). Group is the reason a bank is left unranked."""
+              rg=regime(rep)
+              if rg=='none': return None,'rule_not_applied'
+              e,i,s=num(r.get('EQ')),num(r.get('INTAN')),num(r.get('ASSET'))
+              tang=(e-i)/(s-i)*100 if None not in (e,i,s) and s-i>0 else None
+              cb=str(r.get('CBLRIND'))=='1'
+              if tang is not None and tang<=2.0: return 'critical','ranked'
+              tot,t1,cet,lev=[num(r.get(k)) for k in ('RBCRWAJ','IDT1RWAJR','IDT1CER','RBC1AAJ')]
+              if rg=='B' and cb:
+                  if lev is None or lev<=0: return None,'cblr_no_leverage'
+                  if lev<3: return 'sig_under','ranked'
+                  if lev<4: return 'under','ranked'
+                  return None,'cblr_election'
+              need=[tot,t1,lev]+([cet] if rg=='B' else [])
+              if any(x is None or x<=0 for x in need): return None,'zero_or_missing_unexplained'
+              if rg=='B':
+                  if tot<6 or t1<4 or cet<3 or lev<3: return 'sig_under','ranked'
+                  if tot<8 or t1<6 or cet<4.5 or lev<4: return 'under','ranked'
+                  if tot>=10 and t1>=8 and cet>=6.5 and lev>=5: return 'well','ranked'
+                  return 'adequate','ranked'
+              if tot<6 or t1<3 or lev<3: return 'sig_under','ranked'
+              if tot<8 or t1<4 or lev<4: return 'under','ranked'
+              if tot>=10 and t1>=6 and lev>=5: return 'well','ranked'
+              return 'adequate','ranked'
+          def summarise(rep,rows,total,prev):
+              o={'rep':rep,'regime':regime(rep),'n':len(rows),'total':total}
+              sa=sum(num(r.get('ASSET')) or 0 for r in rows); o['sum_ASSET']=sa
+              for k in ('EQ','INTAN','DEP','LNLSNET','RBCT1J','RWAJ'):
+                  o['sum_'+k]=sum(num(r.get(k)) or 0 for r in rows)
+              ok=[r for r in rows if (num(r.get('RWAJ')) or 0)>0 and num(r.get('RBCT1J')) is not None]
+              o['agg_t1_over_rwa']={'num':sum(num(r['RBCT1J']) for r in ok),'den':sum(num(r['RWAJ']) for r in ok),'n':len(ok)}
+              tg=[(num(r.get('EQ')),num(r.get('INTAN')),num(r.get('ASSET'))) for r in rows]; tg=[b for b in tg if None not in b and b[2]-b[1]>0]
+              o['agg_tangible_equity']={'num':sum(b[0]-b[1] for b in tg),'den':sum(b[2]-b[1] for b in tg),'n':len(tg)}
+              ld=[r for r in rows if (num(r.get('DEP')) or 0)>0 and num(r.get('LNLSNET')) is not None]
+              o['agg_loans_over_deposits']={'num':sum(num(r['LNLSNET']) for r in ld),'den':sum(num(r['DEP']) for r in ld),'n':len(ld)}
+              o['cblr_flag_banks']=sum(1 for r in rows if str(r.get('CBLRIND'))=='1')
+              o['cblr_flag_assets']=sum(num(r.get('ASSET')) or 0 for r in rows if str(r.get('CBLRIND'))=='1')
+              for k in RATIOS:
+                  nul=zc=zo=neg=0; pos=[]; allv=[]
+                  for r in rows:
+                      v=num(r.get(k)); cb=str(r.get('CBLRIND'))=='1'
+                      if v is None: nul+=1; continue
+                      allv.append(v)
+                      if v==0:
+                          if cb: zc+=1
+                          else: zo+=1
+                      elif v<0: neg+=1
+                      if v>0: pos.append(v)
+                  use=pos if k in CAPR else allv
+                  d={'null':nul,'zero_cblr_flag':zc,'zero_other':zo,'negative':neg,'n_used':len(use),'basis':'positive values only' if k in CAPR else 'all non-null values'}
+                  if use: d.update({'min':min(use),'p10':pct(use,.1),'p25':pct(use,.25),'median':pct(use,.5),'p75':pct(use,.75),'p90':pct(use,.9),'max':max(use)})
+                  o[k]=d
+              cur={}; cnt={c:[0,0.0] for c in CATS}; grp={}
+              for r in rows:
+                  c,g=classify(r,rep); s=num(r.get('ASSET')) or 0; cur[r['CERT']]=(c,s)
+                  if c: cnt[c][0]+=1; cnt[c][1]+=s
+                  else:
+                      x=grp.setdefault(g,[0,0.0]); x[0]+=1; x[1]+=s
+              o['categories']={c:{'banks':v[0],'assets':v[1]} for c,v in cnt.items()}
+              o['unranked']={g:{'banks':v[0],'assets':v[1]} for g,v in grp.items()}
+              if prev is not None and o['regime']!='none':
+                  t={'improved':[0,0.0],'worsened':[0,0.0],'same':[0,0.0],'recovered_from_trouble':[0,0.0],'entered_trouble':[0,0.0],'new':[0,0.0],'gone':[0,0.0],'unranked_either_quarter':[0,0.0]}
+                  rank={c:i for i,c in enumerate(CATS)}
+                  for k,(c,s) in cur.items():
+                      if k not in prev: t['new'][0]+=1; t['new'][1]+=s; continue
+                      pc,ps=prev[k]
+                      if c is None or pc is None: t['unranked_either_quarter'][0]+=1; t['unranked_either_quarter'][1]+=s; continue
+                      a_,b_=rank[pc],rank[c]
+                      key='improved' if b_<a_ else 'worsened' if b_>a_ else 'same'
+                      t[key][0]+=1; t[key][1]+=s
+                      if a_>=2 and b_<=1: t['recovered_from_trouble'][0]+=1; t['recovered_from_trouble'][1]+=s
+                      if a_<=1 and b_>=2: t['entered_trouble'][0]+=1; t['entered_trouble'][1]+=s
+                  for k,(c,s) in prev.items():
+                      if k not in cur: t['gone'][0]+=1; t['gone'][1]+=s
+                  o['transitions']={k:{'banks':v[0],'assets':v[1]} for k,v in t.items()}
+              return o,cur
+          def prior(rep):
+              y,m=int(rep[:4]),rep[4:]
+              return {'0331':'%d1231'%(y-1),'0630':'%d0331'%y,'0930':'%d0630'%y,'1231':'%d0930'%y}[m]
+          if __name__=='__main__':
+              prev=None
+              if a>1984:
+                  rows,total=quarter(prior('%d0331'%a))
+                  if rows:
+                      _,prev=summarise(prior('%d0331'%a),rows,total,None); log.write('prior quarter loaded %d banks\n'%len(prev))
+              for y in range(a,z+1):
+                  for md in ('0331','0630','0930','1231'):
+                      rep='%d%s'%(y,md)
+                      if time.time()-start>2400: log.write('time budget reached at %s\n'%rep); break
+                      rows,total=quarter(rep)
+                      log.write('%s total %s got %s\n'%(rep,total,None if rows is None else len(rows))); log.flush()
+                      if not rows: prev=None if rows is None else prev; continue
+                      o,prev=summarise(rep,rows,total,prev); res[rep]=o
+              json.dump(res,open('out/bankq_%d_%d.json'%(a,z),'w'),indent=0)
+              log.write('done %d quarters\n'%len(res)); log.close()
+          PY
+          python3 pull.py
+          date -u > out/pulled_utc.txt
+          tail -20 out/log.txt; ls -l out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bank-fdic3-pull-${{ strategy.job-index }}
+          path: out
 
