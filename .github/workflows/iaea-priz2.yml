@@ -1,1 +1,42 @@
+name: iaea-pris2
+# Second look at IAEA PRIS public data service (pris-stats.iaea.org, "PRIS Analytics").
+# Terms (IAEA Terms of Use, Copyright): IAEA content may be copied and used "in commercial and non-commercial
+# products or services, provided that appropriate acknowledgement of the IAEA as the source is given and that
+# the IAEA's endorsement of users' views, products or services is not stated or implied in any way. Specific
+# restrictions and/or conditions may apply to specific Materials within this Site."
+# The first run showed the old pris.iaea.org pages now redirect to a script-driven app. Its code names these
+# same-origin data paths: countrystatistics/countries, worldstatistics/world-statistics, databrowser/data-browser-reports,
+# reactor/reactors-by-code, reactor/reactor-by-id (reactor details include construction, grid connection and shutdown dates).
+# This run requests each path once (JSON), plus reactor-by-id for ids 1 to 12 as a sample, and logs every status.
+# Requests are few and spaced out. Nothing is guessed beyond the paths the site's own code uses.
+'on':
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Request the data paths
+        run: |
+          set -u
+          mkdir -p out
+          UA="Mozilla/5.0 (compatible; KAIM-Research-data-pull; info@example.com)"
+          H="https://pris-stats.iaea.org"
+          get() { n=$(echo "$1" | sed 's#[^A-Za-z0-9]#_#g' | cut -c1-110); curl -sS -L --retry 2 -A "$UA" -H "Accept: application/json" -o "out/$n" -w "%{http_code} %{size_download} %{content_type} $1\n" "$1" >> out/log.txt 2>&1 || echo "FAILED $1" >> out/log.txt; sleep 2; }
+          for p in countrystatistics/countries/ countrystatistics/country-statistics/ worldstatistics/world-statistics/ databrowser/data-browser-reports/ glossaryterms/ publication/publications/ country/ reactor/reactors-by-code/us reactor/reactors-by-code/US; do
+            get "$H/$p"
+            get "$H/api/$p"
+          done
+          for i in $(seq 1 12); do
+            get "$H/reactor/reactor-by-id/$i"
+            get "$H/api/reactor/reactor-by-id/$i"
+          done
+          get "https://pris.iaea.org/webapi/"
+          date -u > out/pulled_utc.txt
+          cat out/log.txt; du -sh out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iaea-pris2
+          path: out
 
