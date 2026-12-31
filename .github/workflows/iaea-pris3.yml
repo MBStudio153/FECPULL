@@ -1,1 +1,49 @@
+name: iaea-pris3
+# Pulls every IAEA PRIS reactor record from the public PRIS Analytics data service (pris-stats.iaea.org).
+# The probe run showed reactor/reactor-by-id/<n> returns JSON with construction, criticality, grid connection,
+# commercial operation and permanent shutdown dates, status, type, capacities and lifetime factors.
+# Ids 1 to 1500 are requested in three jobs of 500 (two at a time); ids that do not exist return 404 and are logged.
+# Saved exactly as published (one JSON file per id, plus a combined line-per-reactor file).
+# Terms (IAEA Terms of Use, Copyright): IAEA content may be copied and used "in commercial and non-commercial
+# products or services, provided that appropriate acknowledgement of the IAEA as the source is given and that
+# the IAEA's endorsement of users' views, products or services is not stated or implied in any way. Specific
+# restrictions and/or conditions may apply to specific Materials within this Site."
+# PRIS data are supplied by member-state data providers; the IAEA gives no warranty as to accuracy.
+'on':
+  workflow_dispatch:
+
+jobs:
+  pull:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      max-parallel: 2
+      matrix:
+        range: ["1 500", "501 1000", "1001 1500"]
+    steps:
+      - name: Download reactor records
+        run: |
+          set -u
+          read A B <<< "${{ matrix.range }}"
+          mkdir -p out/raw
+          UA="Mozilla/5.0 (compatible; KAIM-Research-data-pull; info@example.com)"
+          : > out/log.txt
+          for i in $(seq $A $B); do
+            code=$(curl -sS -L --retry 2 -A "$UA" -H "Accept: application/json" -o "out/raw/reactor_$i.json" -w "%{http_code}" "https://pris-stats.iaea.org/reactor/reactor-by-id/$i" 2>/dev/null || echo "ERR")
+            echo "$code $i" >> out/log.txt
+            if [ "$code" != "200" ]; then rm -f "out/raw/reactor_$i.json"; fi
+            sleep 0.7
+          done
+          # combined: one JSON object per line
+          for f in out/raw/reactor_*.json; do [ -f "$f" ] && { tr -d '\n' < "$f"; echo; } ; done > out/reactors_$A-$B.jsonl || true
+          date -u > out/pulled_utc.txt
+          tar czf out/raw_$A-$B.tar.gz -C out raw && rm -rf out/raw
+          awk '{print $1}' out/log.txt | sort | uniq -c
+          ls -l out
+      - name: Name artifact
+        run: echo "NAME=pris-$(echo '${{ matrix.range }}' | tr ' ' '-')" >> $GITHUB_ENV
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.NAME }}
+          path: out
 
