@@ -1,1 +1,35 @@
+name: state-newstart1
+# Pulls the U.S. State Department "New START Treaty Aggregate Numbers of Strategic Offensive Arms" releases
+# (twice a year, 2011 to 2023) as published: current state.gov pages numbered -1 to -20, plus archived
+# copies of earlier releases. Failures are logged. State Department web content is in the public domain
+# unless a copyright is indicated; citing the State Department as the source is appreciated.
+# These are U.S. and Russian strategic launchers only (ICBMs, SLBMs, heavy bombers).
+'on':
+  workflow_dispatch:
+
+jobs:
+  pull:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Download
+        run: |
+          set -u
+          mkdir -p out
+          UA="Mozilla/5.0 (compatible; KAIM-Research-data-pull; info@example.com)"
+          get() { n=$(echo "$1" | sed 's#[^A-Za-z0-9]#_#g' | cut -c1-110); curl -sS -L --retry 3 -A "$UA" -o "out/$n" "$1" && echo "ok $(stat -c %s out/$n) $1" >> out/log.txt || echo "FAILED $1" >> out/log.txt; sleep 2; }
+          get "https://www.state.gov/new-start-treaty-aggregate-numbers-of-strategic-offensive-arms"
+          for i in $(seq 1 20); do get "https://www.state.gov/new-start-treaty-aggregate-numbers-of-strategic-offensive-arms-$i"; done
+          for u in \
+            "https://webarchive.library.unt.edu/web/20210105063352/https://www.state.gov/new-start-treaty-aggregate-numbers-of-strategic-offensive-arms-10" \
+            "https://webarchive.library.unt.edu/web/20121010092143/http://www.state.gov/documents/organization/176308.pdf" \
+            "https://webarchive.library.unt.edu/web/20120921195057/http://www.state.gov/documents/organization/178270.pdf" \
+            "https://webarchive.library.unt.edu/web/20130215041420/http://london.usembassy.gov/acda089.html" \
+            "https://www.state.gov/wp-content/uploads/2023/01/2022-New-START-Implementation-Report.pdf" ; do get "$u"; done
+          date -u > out/pulled_utc.txt
+          cat out/log.txt; du -sh out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: state-newstart
+          path: out
 
