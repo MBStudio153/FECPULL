@@ -1,1 +1,76 @@
+name: backlog-discover1
+# Discovery pulls for the remaining backlog items: U.S. population 1900 to 1999 (Census), UK NSTA offshore infrastructure, Brazil ANP platforms, NOAA deep seabed notices (Federal Register API), NRC event notification reports, EPA RadNet, Census IDB variable list. Saves pages, catalog records and files as published so the next step can pick exact download files; nothing is scored from this run. Three at a time.
+'on':
+  workflow_dispatch:
+
+jobs:
+  pull:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        item: [pop1900, uk_nsta, brazil_anp, seabed, nrc_events, radnet, idb_vars]
+    steps:
+      - name: Pull ${{ matrix.item }}
+        env:
+          ITEM: ${{ matrix.item }}
+        run: |
+          UA="KAIM-Research-data-pull (info@example.com)"
+          mkdir -p out; : > out/log.txt
+          get(){ # name url
+            code=$(curl -sS -L --max-time 120 -A "$UA" -o "out/$1" -w '%{http_code} %{size_download} %{content_type}' "$2" 2>>out/err.txt || echo "000 0 curl_failed")
+            echo "$code  $1  $2" >> out/log.txt; }
+          case "$ITEM" in
+            pop1900)
+              get popclockest_census.txt "https://www.census.gov/population/estimates/nation/popclockest.txt"
+              get popclockest_www2.txt "https://www2.census.gov/programs-surveys/popest/tables/1900-1980/national/totals/popclockest.txt"
+              get popest_1990s_archive_unt.html "https://webarchive.library.unt.edu/web/20080920090612/http://www.census.gov/popest/archives/1990s"
+              get popclockest_wayback.txt "https://web.archive.org/web/2010id_/http://www.census.gov/popest/archives/1990s/popclockest.txt"
+              get census_national_1990s_tables.html "https://www.census.gov/data/tables/time-series/demo/popest/1990s-national.html"
+              ;;
+            uk_nsta)
+              get ckan_oga_offshore_infrastructure1.json "https://ckan.publishing.service.gov.uk/api/3/action/package_show?id=oga-ukcs-offshore-infrastructure1"
+              get ckan_nsta_offshore_infrastructure5.json "https://ckan.publishing.service.gov.uk/api/3/action/package_show?id=nsta-ukcs-offshore-infrastructure5"
+              get datagovuk_pipeline_points.html "https://www.data.gov.uk/dataset/ff2f1866-fa9e-42ce-99bf-e9a1f17b1bf1/ukcs-offshore-infrastructure-pipeline-points-ed501"
+              get nsta_open_data_hub.html "https://open-data-ukcs-transition.hub.arcgis.com/"
+              ;;
+            brazil_anp)
+              get anp_dados_abertos.html "https://www.gov.br/anp/pt-br/centrais-de-conteudo/dados-abertos"
+              get anp_metadados_plataformas.pdf "https://www.gov.br/anp/pt-br/centrais-de-conteudo/dados-abertos/arquivos/lpo/metadados-plataformas-operacao.pdf"
+              get anp_lista_dados_abertos.pdf "https://www.gov.br/anp/pt-br/centrais-de-conteudo/dados-abertos/arquivos/home/dados-abertos.pdf"
+              get anp_fase_desenv_producao.html "https://www.gov.br/anp/pt-br/centrais-de-conteudo/dados-abertos/fase-de-desenvolvimento-e-producao"
+              ;;
+            seabed)
+              get federalregister_deep_seabed.json "https://www.federalregister.gov/api/v1/documents.json?conditions%5Bterm%5D=%22deep+seabed+mining%22&conditions%5Bagencies%5D%5B%5D=national-oceanic-and-atmospheric-administration&per_page=1000&order=oldest"
+              get noaa_deep_seabed_mining.html "https://oceanservice.noaa.gov/deep-seabed-mining/"
+              get isa_exploration_contracts.html "https://www.isa.org.jm/exploration-contracts/"
+              ;;
+            nrc_events)
+              get nrc_event_index.html "https://www.nrc.gov/reading-rm/doc-collections/event-status/event/index"
+              get nrc_event_2026.html "https://www.nrc.gov/reading-rm/doc-collections/event-status/event/2026/index"
+              get nrc_event_2020.html "https://www.nrc.gov/reading-rm/doc-collections/event-status/event/2020/index"
+              get nrc_event_notification_collection.html "https://www.nrc.gov/documents-reports/document-collections/events-reports-associated-with/event-notification-reports"
+              ;;
+            radnet)
+              get radnet_databases.html "https://www.epa.gov/radnet/radnet-databases-and-reports"
+              get radnet_csv_downloads.html "https://www.epa.gov/node/272336"
+              get radnet_about.html "https://www.epa.gov/radnet/about-radnet"
+              get envirofacts_radnet_overview.html "https://www.epa.gov/enviro/radnet-overview"
+              ;;
+            idb_vars)
+              get idb_variables.json "https://api.census.gov/data/timeseries/idb/5year/variables.json"
+              get idb_groups.json "https://api.census.gov/data/timeseries/idb/5year/groups.json"
+              get census_api_terms.html "https://www.census.gov/data/developers/about/terms-of-service.html"
+              ;;
+          esac
+          date -u > out/pulled_utc.txt
+          ( cd out && sha256sum * > sha256.txt 2>/dev/null || true )
+          cat out/log.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: backlog-discover1-${{ matrix.item }}
+          path: out
 
