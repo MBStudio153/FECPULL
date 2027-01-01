@@ -1,1 +1,74 @@
+name: ffiec-y9c1
+# Loads the FFIEC National Information Center Financial Data Download page in a headless browser (the file names on that page have no plain links), clicks each quarterly holding company file (BHCFyyyymmdd.ZIP, FR Y-9C family, caret-delimited text) and saves the download. Also saves the page HTML and a log of the network requests the page made, so the real download address is on record. Years 1996 to 2026 in small groups, three jobs at a time. Files saved as published; send the zips back. If a group fails, the log says why.
+'on':
+  workflow_dispatch:
+
+jobs:
+  pull:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        item: ["2000 2026", "1996 1997 1998 1999", "2001 2002 2003 2004", "2005 2006 2007 2008", "2009 2010 2011 2012", "2013 2014 2015 2016", "2017 2018 2019 2020", "2021 2022 2023 2024 2025"]
+    steps:
+      - name: Install browser
+        run: |
+          pip install playwright
+          playwright install --with-deps chromium
+      - name: Pull years
+        env:
+          YEARS: ${{ matrix.item }}
+        run: |
+          mkdir -p out
+          cat > pull.py <<'PYEOF'
+          import os, re, sys, json, time
+          from playwright.sync_api import sync_playwright
+          URL = "https://www.ffiec.gov/npw/FinancialReport/FinancialDataDownload?selectedyear=%s"
+          years = os.environ["YEARS"].split()
+          log = open("out/log.txt", "a"); reqs = open("out/requests.txt", "a")
+          def say(*a):
+              s = " ".join(str(x) for x in a); print(s); log.write(s + "\n"); log.flush()
+          with sync_playwright() as p:
+              b = p.chromium.launch()
+              ctx = b.new_context(accept_downloads=True, user_agent="KAIM-Research-data-pull (info@example.com)")
+              pg = ctx.new_page()
+              pg.on("request", lambda r: reqs.write("%s %s\n" % (r.method, r.url)) if re.search(r"(?i)zip|download|bhc|npw", r.url) else None)
+              for y in years:
+                  try:
+                      pg.goto(URL % y, wait_until="networkidle", timeout=90000)
+                  except Exception as e:
+                      say(y, "goto_error", repr(e)[:200])
+                  open("out/page_%s.html" % y, "w", encoding="utf-8").write(pg.content())
+                  names = sorted(set(re.findall(r"BHCF\d{8}\.ZIP", pg.content(), re.I)))
+                  say(y, "names_on_page", names)
+                  if not names:
+                      try:
+                          pg.select_option("select", y); pg.wait_for_timeout(3000)
+                          names = sorted(set(re.findall(r"BHCF\d{8}\.ZIP", pg.content(), re.I))); say(y, "after_select", names)
+                      except Exception as e:
+                          say(y, "select_error", repr(e)[:200])
+                  for n in names:
+                      if not n.upper().startswith("BHCF" + y):
+                          continue
+                      try:
+                          with pg.expect_download(timeout=90000) as d:
+                              pg.get_by_text(n, exact=False).first.click()
+                          dl = d.value; path = "out/" + n
+                          dl.save_as(path); say(y, n, "saved", os.path.getsize(path), dl.url)
+                      except Exception as e:
+                          say(y, n, "download_error", repr(e)[:300])
+                      time.sleep(1)
+              b.close()
+          PYEOF
+          python3 pull.py || true
+          date -u > out/pulled_utc.txt
+          ( cd out && sha256sum *.ZIP *.txt > sha256.txt 2>/dev/null || true )
+          cat out/log.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ffiec-y9c1-${{ strategy.job-index }}
+          path: out
 
