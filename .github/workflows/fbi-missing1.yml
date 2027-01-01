@@ -1,1 +1,43 @@
+name: fbi-missing1
+# Pulls the FBI NCIC annual Missing Person and Unidentified Person Statistics PDFs (one per year, 2015 to 2024). Each report also carries the yearly totals table back to 1990, so later reports can be compared with earlier ones. Files saved as published (U.S. government work). Three at a time; send the ten zips back.
+'on':
+  workflow_dispatch:
+
+jobs:
+  pull:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        item: ["2024","2023","2022","2021","2020","2019","2018","2017","2016","2015"]
+    steps:
+      - name: Pull ${{ matrix.item }}
+        env:
+          ITEM: ${{ matrix.item }}
+        run: |
+          UA="KAIM-Research-data-pull (info@example.com)"
+          mkdir -p out; : > out/log.txt
+          get(){ # name url
+            code=$(curl -sS -L --max-time 120 -A "$UA" -o "out/$1" -w '%{http_code} %{size_download} %{content_type}' "$2" 2>>out/err.txt || echo "000 0 curl_failed")
+            echo "$code  $1  $2" >> out/log.txt; }
+          Y="$ITEM"
+          for u in \
+            "https://www.fbi.gov/file-repository/cjis/${Y}-ncic-missing-and-unidentified-person-statistics.pdf" \
+            "https://le.fbi.gov/file-repository/${Y}-ncic-missing-person-and-unidentified-person-statistics.pdf" \
+            "https://www.fbi.gov/file-repository/${Y}-ncic-missing-person-and-unidentified-person-statistics.pdf" \
+            "https://www.fbi.gov/file-repository/reports-and-publications/${Y}-ncic-missing-person-and-unidentified-person-statistics.pdf" \
+            "https://www.fbi.gov/file-repository/${Y}-ncic-missing-person-and-unidentified-person-statistics.pdf/" ; do
+            get "ncic_missing_${Y}.pdf" "$u"
+            if head -c 5 "out/ncic_missing_${Y}.pdf" | grep -q '%PDF'; then break; fi
+          done
+          date -u > out/pulled_utc.txt
+          ( cd out && sha256sum * > sha256.txt 2>/dev/null || true )
+          cat out/log.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fbi-missing1-${{ matrix.item }}
+          path: out
 
