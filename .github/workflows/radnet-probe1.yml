@@ -1,1 +1,41 @@
+name: radnet-probe1
+# Probe for the EPA RadNet air monitor CSV downloads: lists every zip link on the page, records each file size and date from the headers, and downloads the first three (plus any South Dakota file) to see the column layout. The other 137 are not downloaded yet.
+'on':
+  workflow_dispatch:
+
+jobs:
+  pull:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        item: [sizes]
+    steps:
+      - name: Pull ${{ matrix.item }}
+        env:
+          ITEM: ${{ matrix.item }}
+        run: |
+          UA="KAIM-Research-data-pull (info@example.com)"
+          mkdir -p out; : > out/log.txt
+          get(){ # name url
+            code=$(curl -sS -L --max-time 120 -A "$UA" -o "out/$1" -w '%{http_code} %{size_download} %{content_type}' "$2" 2>>out/err.txt || echo "000 0 curl_failed")
+            echo "$code  $1  $2" >> out/log.txt; }
+          get radnet_csv_downloads.html "https://www.epa.gov/node/272336"
+          grep -o 'https://www.epa.gov/system/files/other-files/[^"]*\.zip' out/radnet_csv_downloads.html | sort -u > out/ziplinks.txt
+          wc -l < out/ziplinks.txt > out/zipcount.txt
+          while read -r u; do
+            curl -sS -L -I --max-time 60 -A "$UA" "$u" | grep -i -E '^(HTTP|content-length|last-modified)' | tr '\r\n' '  ' | sed "s|\$| $u\n|" >> out/zip_sizes.txt
+          done < out/ziplinks.txt
+          for u in $(head -3 out/ziplinks.txt); do get "$(basename "$u")" "$u"; done
+          for u in $(grep -E 'sioux_falls|south_dakota|sd_' out/ziplinks.txt | head -2); do get "$(basename "$u")" "$u"; done
+          date -u > out/pulled_utc.txt
+          ( cd out && sha256sum * > sha256.txt 2>/dev/null || true )
+          cat out/log.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: radnet-probe1-${{ matrix.item }}
+          path: out
 
