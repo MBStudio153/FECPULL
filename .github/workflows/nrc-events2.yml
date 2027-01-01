@@ -1,1 +1,43 @@
+name: nrc-events2
+# Pulls the NRC Event Notification Reports for one calendar year per job (the year index page plus every daily report page it links to), 1999 to 2026, three years at a time, 0.4 s pause between requests. Saved as published; send the zips back. The daily pages are counted and parsed afterwards into events per year.
+'on':
+  workflow_dispatch:
+
+jobs:
+  pull:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        item: ["2026","2025","2024","2023","2022","2021","2020","2019","2018","2017","2016","2015","2014","2013","2012","2011","2010","2009","2008","2007","2006","2005","2004","2003","2002","2001","2000","1999"]
+    steps:
+      - name: Pull ${{ matrix.item }}
+        env:
+          ITEM: ${{ matrix.item }}
+        run: |
+          UA="KAIM-Research-data-pull (info@example.com)"
+          mkdir -p out; : > out/log.txt
+          get(){ # name url
+            code=$(curl -sS -L --max-time 120 -A "$UA" -o "out/$1" -w '%{http_code} %{size_download} %{content_type}' "$2" 2>>out/err.txt || echo "000 0 curl_failed")
+            echo "$code  $1  $2" >> out/log.txt; }
+          Y="$ITEM"; mkdir -p out/days
+          get idx_${Y}.html "https://www.nrc.gov/reading-rm/doc-collections/event-status/event/${Y}/index"
+          grep -o "/documents-reports/document-collections/events-reports-associated-with/event-notification-reports/${Y}/[0-9]*en" out/idx_${Y}.html | sort -u > out/daylinks.txt
+          wc -l < out/daylinks.txt > out/daycount.txt
+          while read -r p; do
+            n=$(basename "$p")
+            curl -sS -L --max-time 60 -A "$UA" -o "out/days/$n.html" -w "%{http_code} %{size_download}  $n\n" "https://www.nrc.gov$p" >> out/days_log.txt 2>>out/err.txt || echo "000 0  $n" >> out/days_log.txt
+            sleep 0.4
+          done < out/daylinks.txt
+          tar -czf out/days_${Y}.tar.gz -C out days && rm -rf out/days
+          date -u > out/pulled_utc.txt
+          ( cd out && sha256sum * > sha256.txt 2>/dev/null || true )
+          cat out/log.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nrc-events2-${{ matrix.item }}
+          path: out
 
