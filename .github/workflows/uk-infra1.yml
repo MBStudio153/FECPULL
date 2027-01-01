@@ -1,1 +1,44 @@
+name: uk-infra1
+# Pulls the UK North Sea Transition Authority offshore infrastructure pipeline points table (CSV, Open Government Licence v3 per the data.gov.uk page) and searches the same open data hub for installations and wells layers so the right tables can be chosen. Saved as published; send the two zips back.
+'on':
+  workflow_dispatch:
+
+jobs:
+  pull:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        item: [pipelinepoints, catalog]
+    steps:
+      - name: Pull ${{ matrix.item }}
+        env:
+          ITEM: ${{ matrix.item }}
+        run: |
+          UA="KAIM-Research-data-pull (info@example.com)"
+          mkdir -p out; : > out/log.txt
+          get(){ # name url
+            code=$(curl -sS -L --max-time 120 -A "$UA" -o "out/$1" -w '%{http_code} %{size_download} %{content_type}' "$2" 2>>out/err.txt || echo "000 0 curl_failed")
+            echo "$code  $1  $2" >> out/log.txt; }
+          case "$ITEM" in
+            pipelinepoints)
+              get pipeline_points.csv "https://open-data-ukcs-transition.hub.arcgis.com/api/download/v1/items/48e06e34f00344ee86e512219e2dfd75/csv?layers=1"
+              get pipeline_points_layer_info.json "https://services-eu1.arcgis.com/OZMfUznmLTnWccBc/arcgis/rest/services/UKCS_offshore_infrastructure_pipeline_points_(ED50)/FeatureServer?f=json"
+              ;;
+            catalog)
+              get hub_search_infrastructure.json "https://open-data-ukcs-transition.hub.arcgis.com/api/v3/datasets?q=infrastructure&page%5Bsize%5D=100"
+              get hub_search_installations.json "https://open-data-ukcs-transition.hub.arcgis.com/api/v3/datasets?q=installations&page%5Bsize%5D=100"
+              get hub_search_wells.json "https://open-data-ukcs-transition.hub.arcgis.com/api/v3/datasets?q=wells&page%5Bsize%5D=100"
+              ;;
+          esac
+          date -u > out/pulled_utc.txt
+          ( cd out && sha256sum * > sha256.txt 2>/dev/null || true )
+          cat out/log.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: uk-infra1-${{ matrix.item }}
+          path: out
 
