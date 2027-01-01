@@ -1,1 +1,52 @@
+name: orig-sources1
+# Pulls the original publishers' files behind the rows that were cited to a republishing service (Federal Reserve Board Household Debt Service Ratios, OMB historical tables, BTS Transportation Services Index, Freddie Mac PMMS history). Small runs, three at a time, files saved as published; send the four zips back.
+'on':
+  workflow_dispatch:
+
+jobs:
+  pull:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        item: [dsr, omb, bts, freddie]
+    steps:
+      - name: Pull ${{ matrix.item }}
+        env:
+          ITEM: ${{ matrix.item }}
+        run: |
+          UA="KAIM-Research-data-pull (info@example.com)"
+          mkdir -p out; : > out/log.txt
+          get(){ # name url
+            code=$(curl -sS -L --max-time 120 -A "$UA" -o "out/$1" -w '%{http_code} %{size_download} %{content_type}' "$2" 2>>out/err.txt || echo "000 0 curl_failed")
+            echo "$code  $1  $2" >> out/log.txt; }
+          case "$ITEM" in
+            dsr)
+              get FRB_dsr_xml.zip "https://www.federalreserve.gov/releases/dsr/data/FRB_dsr_xml.zip"
+              get dsr_release.html "https://www.federalreserve.gov/releases/DSR/"
+              ;;
+            omb)
+              get hist03z1_fy2027.xlsx "https://www.whitehouse.gov/wp-content/uploads/2026/04/hist03z1_fy2027.xlsx"
+              get hist03z2_fy2027.xlsx "https://www.whitehouse.gov/wp-content/uploads/2026/04/hist03z2_fy2027.xlsx"
+              get hist10z1_fy2027.xlsx "https://www.whitehouse.gov/wp-content/uploads/2026/04/hist10z1_fy2027.xlsx"
+              ;;
+            bts)
+              get tsi_bw6n-ddqk.csv "https://data.bts.gov/resource/bw6n-ddqk.csv?\$limit=50000"
+              get tsi_metadata.json "https://data.bts.gov/api/views/bw6n-ddqk.json"
+              ;;
+            freddie)
+              get historicalweeklydata.xlsx "https://www.freddiemac.com/pmms/docs/historicalweeklydata.xlsx"
+              get pmms_page.html "https://www.freddiemac.com/pmms"
+              ;;
+          esac
+          date -u > out/pulled_utc.txt
+          ( cd out && sha256sum * > sha256.txt 2>/dev/null || true )
+          cat out/log.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: orig-sources1-${{ matrix.item }}
+          path: out
 
