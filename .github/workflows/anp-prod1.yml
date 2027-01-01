@@ -1,1 +1,39 @@
+name: anp-prod1
+# Pulls Brazil ANP open-data files on oil and natural gas production (offshore monthly files, land files and per-well files that the page links for each year), three year-groups at a time. The full list of file links on the page is saved for a later run. Saved as published; send the zips back.
+'on':
+  workflow_dispatch:
+
+jobs:
+  pull:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        item: ["2014 2015 2016 2017","2018 2019 2020","2021 2022 2023","2024 2025 2026"]
+    steps:
+      - name: Pull ${{ matrix.item }}
+        env:
+          ITEM: ${{ matrix.item }}
+        run: |
+          UA="KAIM-Research-data-pull (info@example.com)"
+          mkdir -p out; : > out/log.txt
+          get(){ # name url
+            code=$(curl -sS -L --max-time 120 -A "$UA" -o "out/$1" -w '%{http_code} %{size_download} %{content_type}' "$2" 2>>out/err.txt || echo "000 0 curl_failed")
+            echo "$code  $1  $2" >> out/log.txt; }
+          get anp_fase.html "https://www.gov.br/anp/pt-br/centrais-de-conteudo/dados-abertos/fase-de-desenvolvimento-e-producao"
+          for Y in $ITEM; do
+            grep -o 'https://www.gov.br/anp/[^"]*\(producao-mar-\|producao_por_poco_\|producao-terra-\|producao_mar_\)[^"]*'"$Y"'[^"]*\.csv' out/anp_fase.html | sort -u > out/links_${Y}.txt
+            while read -r u; do get "$(basename "$u")" "$u"; done < out/links_${Y}.txt
+          done
+          grep -o 'https://www.gov.br/anp/[^"]*\.\(csv\|xlsx\|pdf\)' out/anp_fase.html | sort -u > out/all_links_on_page.txt
+          date -u > out/pulled_utc.txt
+          ( cd out && sha256sum * > sha256.txt 2>/dev/null || true )
+          cat out/log.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: anp-prod1-${{ matrix.item }}
+          path: out
 
